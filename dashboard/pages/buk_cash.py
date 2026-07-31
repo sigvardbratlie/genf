@@ -50,8 +50,10 @@ with tabs[1]:
     members_bc["date_of_birth"] = pd.to_datetime(members_bc["date_of_birth"], errors='coerce', format="%Y-%m-%d")
     members_bc["role"] = members_bc.apply(lambda row: api.apply_role(row["date_of_birth"]) if pd.notnull(row["date_of_birth"]) else "unknown", axis=1)
     members_bc["birth_year"] = members_bc["date_of_birth"].dt.year
+    members_bc["age"] = (datetime.now() - members_bc["date_of_birth"]).dt.days / 365
     #st.dataframe(members_bc, use_container_width=True)
     birth_year = st.pills("Velg årskull", options=sorted(members_bc["birth_year"].dropna().unique().astype(int).tolist()), default=[], selection_mode="multi")
+
     if birth_year:
         members_bc = members_bc.loc[members_bc["birth_year"].isin(birth_year),:]
     st.divider()
@@ -61,8 +63,8 @@ with tabs[1]:
         
         
         with st.expander(f"Medlemmer under 13 år (rolle 'u13')", expanded=False):
-            for row in members_bc.loc[members_bc["role"]=="u13",:].itertuples():
-                st.warning(f"{row.first_name} {row.last_name} (ID: {row.id}) er {(datetime.now() - row.date_of_birth).days / 365} år og har rollen 'u13'. Kostnaden for denne personen vil settes til 0.")
+            for row in members_bc.loc[members_bc["age"]<13,:].itertuples():
+                st.warning(f"{row.first_name} {row.last_name} (ID: {row.id}) er {row.age:.1f} år og har rollen 'u13'. Kostnaden for denne personen vil settes til 0.")
         with st.expander(f"Medlemmer med ukjent alder (rolle 'unknown')", expanded=False):
             for row in members_bc.loc[members_bc["role"]=="unknown",:].itertuples():
                 st.error(f"{row.first_name} {row.last_name} (ID: {row.id}) har ukjent alder og får rollen 'unknown'. Vennligst sjekk fødselsdatoen for denne personen.")
@@ -78,9 +80,11 @@ with tabs[1]:
         df_members = df_members.loc[(df_members["name"].isin(name) if name else df_members.index) & (df_members["id"].astype(str).isin(worker_id) if worker_id else df_members.index),:]
 
         cols = st.columns(3)
-        cols[0].metric("Antall mentorer", df_members.loc[df_members["date_of_birth"].dt.year < 2008,"id"].nunique())
-        cols[1].metric("Antall hjelpementorer", df_members.loc[(df_members["date_of_birth"].dt.year.isin([2008,2009])),"id"].nunique())
-        cols[2].metric("Antall GENF", df_members.loc[df_members["date_of_birth"].dt.year > 2009,"id"].nunique())
+        
+        cols[0].metric("Antall mentorer", df_members.loc[df_members["role"]=="mentor","id"].nunique())
+        cols[1].metric("Antall hjelpementorer", df_members.loc[df_members["role"]=="hjelpementor","id"].nunique())
+        cols[2].metric("Antall GENF", df_members.loc[df_members["role"]=="genf","id"].nunique())
+
         
         st.dataframe(df_members, use_container_width=True)
 
