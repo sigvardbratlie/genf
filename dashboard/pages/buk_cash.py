@@ -1,7 +1,7 @@
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
-from datetime import timedelta, date
+from datetime import datetime, timedelta, date
 from io import BytesIO
 import logging
 
@@ -22,6 +22,7 @@ st.title("Buk.cash API")
 
 tabs = st.tabs(["Timer", "Brukere", "Jobber"])
 
+#Timer
 with tabs[0]:
     st.info(f"Viser for periode {st.session_state.dates[0]} til {st.session_state.dates[1]}")
     # ==== DATA CLEANING =====
@@ -39,21 +40,29 @@ with tabs[0]:
     with cols[2]:
         DownloadComponent().render_bigquery_update(df = df, bq_module=bq_module, target_table="raw.job_logs", write_type="merge")
     
-    
+#Brukere
 with tabs[1]:
     # ======= UPDATE MEMBERS =======
+    #st.pills("Velg årskull")
+    data = api.fetch_profiles()
+    members_bc = pd.DataFrame(data)
+    members_bc = members_bc.loc[members_bc["role"] != "parent"].copy()
+    members_bc["date_of_birth"] = pd.to_datetime(members_bc["date_of_birth"], errors='coerce', format="%Y-%m-%d")
+    members_bc["role"] = members_bc.apply(lambda row: api.apply_role(row["date_of_birth"]) if pd.notnull(row["date_of_birth"]) else "unknown", axis=1)
+    members_bc["birth_year"] = members_bc["date_of_birth"].dt.year
+    #st.dataframe(members_bc, use_container_width=True)
+    birth_year = st.pills("Velg årskull", options=sorted(members_bc["birth_year"].dropna().unique().astype(int).tolist()), default=[], selection_mode="multi")
+    if birth_year:
+        members_bc = members_bc.loc[members_bc["birth_year"].isin(birth_year),:]
     st.divider()
     with st.container():
         st.markdown("## Hent medlemsliste fra buk.cash og oppdater database")
-        data = api.fetch_profiles()
-        members_bc = pd.DataFrame(data)
-        members_bc = members_bc.loc[members_bc["role"] != "parent"].copy()
-        members_bc["date_of_birth"] = pd.to_datetime(members_bc["date_of_birth"], errors='coerce', format="%Y-%m-%d")
-        members_bc["role"] = members_bc.apply(lambda row: api.apply_role(row["date_of_birth"]) if pd.notnull(row["date_of_birth"]) else "unknown", axis=1)
+        
+        
         
         with st.expander(f"Medlemmer under 13 år (rolle 'u13')", expanded=False):
             for row in members_bc.loc[members_bc["role"]=="u13",:].itertuples():
-                st.warning(f"{row.first_name} {row.last_name} (ID: {row.id}) er under 14 år og har rollen 'u13'. Kostnaden for denne personen vil settes til 0.")
+                st.warning(f"{row.first_name} {row.last_name} (ID: {row.id}) er {(datetime.now() - row.date_of_birth).days / 365} år og har rollen 'u13'. Kostnaden for denne personen vil settes til 0.")
         with st.expander(f"Medlemmer med ukjent alder (rolle 'unknown')", expanded=False):
             for row in members_bc.loc[members_bc["role"]=="unknown",:].itertuples():
                 st.error(f"{row.first_name} {row.last_name} (ID: {row.id}) har ukjent alder og får rollen 'unknown'. Vennligst sjekk fødselsdatoen for denne personen.")
@@ -85,6 +94,7 @@ with tabs[1]:
         with cols[2]:
             DownloadComponent().render_bigquery_update(raw_data, bq_module=bq_module, target_table="raw.users", write_type="merge")
 
+#Jobber
 with tabs[2]:
     st.markdown("## Jobber")
     data = api.fetch_work_requests(from_date = (date.today() - timedelta(days=30)),)
