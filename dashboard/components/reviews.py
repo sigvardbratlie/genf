@@ -461,3 +461,7 @@ class AnnualReviewComponent(SeasonBase):
         self.render_individual_distributions(data_per_year, "hours_worked", color_by="year")
         st.divider()
         self.render_cumulative_costs(df_active)
+
+
+class IndividualReviewComponent:
+    pass
