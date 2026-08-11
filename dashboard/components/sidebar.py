@@ -4,15 +4,16 @@ import calendar
 import pandas as pd
 from datetime import datetime, timedelta
 import logging
+from dashboard.utilities import pick_start_dates
 
 logger = logging.getLogger(__name__)
 
-
-
 class SidebarComponent:
     def __init__(self):
-        self.start_date = "2026-01-01"
-        self.end_date = datetime.today().date().isoformat()
+        start_date, end_date = pick_start_dates()
+        logger.info(f'Picked dates : {start_date} to {end_date}')
+        self.start_date = start_date
+        self.end_date = end_date
 
     def season_picker(self, default = 0,disable_seasonpicker = False):
         sesong = st.radio("Select Season", ["25/26","24/25","23/24","22/23"], index=default, disabled=disable_seasonpicker)

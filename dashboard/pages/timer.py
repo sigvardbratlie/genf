@@ -7,6 +7,9 @@ from io import BytesIO
 import calendar
 import logging
 import os
+from datetime import datetime, timedelta
+from components import get_bigquery_module
+
 from pathlib import Path
 logger = logging.getLogger(__name__)
 def set_cwd():
@@ -20,18 +23,32 @@ def set_cwd():
             st.stop()
 
 set_cwd()
-from dashboard import init
+from dashboard import init,change_dates_dialog
 from components import SidebarComponent,DownloadComponent,get_supabase_api
 
+
 init()
-#ensure_max_date_range()
+
+if "rates" not in st.session_state or st.session_state.rates is None:
+    st.session_state.rates = get_bigquery_module().load_rates().to_dict(orient="records")
+if "show_date_dialog" not in st.session_state:
+    st.session_state.show_date_dialog = False
 
 st.title("Timer og lønn")
 st.divider()
 SidebarComponent().sidebar_setup(disable_seasonpicker=True)
-
 api = get_supabase_api()
 df_raw = api.build_combined(from_date=st.session_state.dates[0], to_date=st.session_state.dates[1], season=st.session_state.get("season", None), rates=st.session_state.get("rates", []))
+date_dialog_msg = None
+if len(df_raw) == 1000:
+    st.session_state.show_date_dialog = True
+    date_dialog_msg = "Fetched 1000 records, which may indicate that the result is truncated. Please limit the search in the date filter."
+if df_raw.empty:
+    st.session_state.show_date_dialog = True
+    date_dialog_msg = "No job logs found for the given date range. Please select a different date range."
+if st.session_state.show_date_dialog:
+    change_dates_dialog(date_dialog_msg)
+
 df_raw['gruppe'] = df_raw['work_type'].apply(lambda wt: api.mk_gruppe(wt))
 df_raw["prosjekt"] = df_raw["work_type"].apply(lambda wt: api.mk_prosjekt(wt))
 df = api.filter_df_by_dates(df_raw.copy())
@@ -71,8 +88,8 @@ with hours:
     st.divider()
     dfg = api.apply_grouping(df, every_sample=every_sample)
     st.dataframe(dfg.style.format({"cost":"{:,.0f} NOK",
-                                   "hours_worked":"{:,.1f}",
-                                   "units_completed":"{:,.0f}"}),use_container_width=True,height=700)
+                                "hours_worked":"{:,.1f}",
+                                "units_completed":"{:,.0f}"}),use_container_width=True,height=700)
     
     
     
@@ -111,10 +128,10 @@ def qc(row):
 
 threshold = 0.5
 def har_avvik(dfg, threshold):                                                                                                                         
-      if dfg["work_type"].iloc[0] in ["annet_jobbhvit"]:                                                                                      
-          return False                                                                                                                        
-      median = dfg["hours_worked"].median()
-      return not dfg.loc[dfg["hours_worked"] > median * (1 + threshold)].empty                                                                
+    if dfg["work_type"].iloc[0] in ["annet_jobbhvit"]:                                                                                      
+        return False                                                                                                                        
+    median = dfg["hours_worked"].median()
+    return not dfg.loc[dfg["hours_worked"] > median * (1 + threshold)].empty                                                                
 
 with st.expander("Vis avvik fra de andre i gruppen", expanded=False):
     avvik = sum(1 for _, dfg in df.groupby(["date_completed", "work_type"]) if har_avvik(dfg, threshold))  

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, date
 from io import BytesIO
 import logging
 
-from dashboard import init
+from dashboard import init, change_dates_dialog
 from components import SidebarComponent, get_supabase_api, DownloadComponent, get_bigquery_module
 
 logging.basicConfig(level=logging.INFO)
@@ -18,7 +18,8 @@ api = get_supabase_api()
 bq_module = get_bigquery_module()
 SidebarComponent().sidebar_setup(disable_datepicker=False, disable_custom_datepicker=False)   
 st.title("Buk.cash API")
-
+if "show_date_dialog" not in st.session_state:
+    st.session_state.show_date_dialog = False
 
 tabs = st.tabs(["Timer", "Brukere", "Jobber"])
 
@@ -27,6 +28,16 @@ with tabs[0]:
     st.info(f"Viser for periode {st.session_state.dates[0]} til {st.session_state.dates[1]}")
     # ==== DATA CLEANING =====
     df = api.fetch_job_logs(from_date=st.session_state.dates[0], to_date=st.session_state.dates[1])
+    msg = None
+    if df.empty:
+        st.session_state.show_date_dialog = True
+        msg = "No registrations found for the selected period. Please select a different date range."
+    elif len(df) == 1000:
+        st.session_state.show_date_dialog = True
+        msg = "The selected date range is too wide or no registrations found. Please select a narrower range."
+    if st.session_state.show_date_dialog:
+        change_dates_dialog(msg)
+
     st.markdown(f"First registation : {df['date_completed'].min()} - Last registration: {df['date_completed'].max()}")
     st.dataframe(df, use_container_width=True)
     

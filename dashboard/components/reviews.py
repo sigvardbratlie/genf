@@ -7,6 +7,8 @@ from typing import Literal
 from components import get_bigquery_module
 
 
+
+
 class SeasonBase:
     def __init__(self):
         self.bq = get_bigquery_module()

@@ -605,7 +605,7 @@ class SupaBaseApi(DatabaseModule):
             raise
 
     @st.cache_data(ttl=600,show_spinner=False)
-    def fetch_profiles(_self) -> list[dict[str, Any]]:
+    def fetch_profiles(_self) -> pd.DataFrame:
         """
         Fetch all user profiles for the organization.
         
@@ -748,9 +748,15 @@ class SupaBaseApi(DatabaseModule):
     
     def build_combined(self,from_date : str | None = None, to_date : str | None = None, season : str | None = None,rates : list | None = None) -> pd.DataFrame:
         bc_m = self.fetch_profiles()
+        if bc_m.empty:
+            logger.warning("No profiles found. Cannot build combined DataFrame.")
+            return pd.DataFrame()
         bc_m = bc_m.loc[bc_m["role"] != "parent", :].drop(columns = ["role"]).copy()
         df_bc = self.fetch_job_logs(from_date = from_date, to_date = to_date)
-        df_bc["season"] = season or "25/26"
+        if df_bc.empty:
+            logger.warning("No job logs found for the given date range.")
+            return pd.DataFrame()
+        df_bc["season"] = season or "26/27"
         bc_m["role"] = bc_m["date_of_birth"].apply(lambda x: self.apply_role(x, season=season))
         df = pd.merge(df_bc, bc_m.loc[:,['id','email',"bank_account_number","role"]], left_on='worker_id', right_on='id', how='left')
         df["worker_name"] = df["worker_first_name"] + " " + df["worker_last_name"]

@@ -8,6 +8,9 @@ init()
 
 SidebarComponent().sidebar_setup(disable_seasonpicker=True,disable_datepicker=False, disable_custom_datepicker=True)
 
+if "rates" not in st.session_state or st.session_state.rates is None:
+    st.session_state.rates = get_bigquery_module().load_rates().to_dict(orient="records")
+
 sync_data = st.button("Synkroniser data", icon="🔄")
 if sync_data:
     bq = get_bigquery_module()

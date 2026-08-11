@@ -18,7 +18,7 @@ def set_cwd():
             st.stop()
 set_cwd()
 
-from dashboard import init
+from dashboard.utilities import init
 from components import SidebarComponent
 
 init()
