@@ -808,8 +808,8 @@ class SupaBaseApi(DatabaseModule):
         if df_bc.empty:
             logger.warning("No job logs found for the given date range.")
             return pd.DataFrame()
-        df_bc["season"] = season or "26/27"
-        bc_m["role"] = bc_m["date_of_birth"].apply(lambda x: self.apply_role(x, season=season))
+        df_bc["season"] = self.get_current_season()
+        bc_m["role"] = bc_m["date_of_birth"].apply(self.apply_current_role)
         df = pd.merge(df_bc, bc_m.loc[:,['id','email',"bank_account_number","role"]], left_on='worker_id', right_on='id', how='left')
         df["worker_name"] = df["worker_first_name"] + " " + df["worker_last_name"]
         df["cost"] = df.apply(lambda row : self.apply_cost(row, rates), axis = 1)
