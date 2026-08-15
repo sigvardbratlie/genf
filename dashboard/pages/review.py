@@ -30,6 +30,8 @@ with tabs[0]:
         st.error(f"Det skjedde en feil under innlastning av sesonggjennomgangen: {e}")
         logger.error(f"Feil under innlastning av sesonggjennomgangen: {e}", exc_info=True)
 
+    
+
 with tabs[1]:
     st.title("Årsgjennomgang")
     try:

@@ -3,10 +3,13 @@ import streamlit as st
 import plotly.express as px
 import plotly.graph_objects as go
 from typing import Literal
+import uuid
 
 from components import get_bigquery_module
 
+import logging
 
+logger = logging.getLogger(__name__)
 
 
 class SeasonBase:
@@ -77,10 +80,19 @@ class SeasonBase:
             return data.loc[data["cost"] > self.filter_value].copy()
         return data.copy()
 
-    def render_individual_distributions(self, data: pd.DataFrame, type: Literal["cost", "hours_worked"] = "cost", color_by: str = "season"):
+    def render_individual_distributions(self, data: pd.DataFrame, color_by: str = "season"):
+        type = st.radio(
+            "Vis fordeling av:",
+            options=["cost", "hours_worked"],
+            format_func=lambda x: "Opptjent beløp (NOK)" if x == "cost" else "Arbeidede timer",
+            key=f"{self.__class__.__name__}_dist_type"
+        )
         period_label = "sesong" if color_by == "season" else "år"
         label = "opptjente beløp" if type == "cost" else "arbeidede timer"
         st.markdown(f"## Fordeling av individuelle {label} per {period_label}")
+        # cols = st.columns(2)
+        # cols[0].metric(f"Antall individer", data["worker_name"].nunique())
+        # cols[1].metric(f"Gjennomsnittlig {label}", f"{int(data[type].mean()):,} NOK")
         fig = px.histogram(data, x=type, nbins=50, color=color_by, barmode="overlay", opacity=0.6)
         st.plotly_chart(fig, use_container_width=True, key=f"{self.__class__.__name__}_dist_{type}")
 
@@ -324,13 +336,60 @@ class SeasonalReviewComponent(SeasonBase):
         st.divider()
         self.render_prosjekt_stack(df_active)
         st.divider()
-        self.render_individual_distributions(bar_data, "cost")
-        st.divider()
-        self.render_individual_distributions(bar_data, "hours_worked")
+        #self.render_individual_distributions(bar_data, "cost")
+        #st.divider()
+        self.render_individual_distributions(bar_data,)
         st.divider()
         self.render_goal(bar_data)
         st.divider()
         self.render_active_per_role(bar_data)
+
+        df["month"] = df["date_completed"].dt.month_name()
+        month_order = {"August" : 1, "September" : 2, "October" : 3, "November" : 4, "December" : 5, "January" : 6, "February" : 7, "March" : 8, "April" : 9, "May" : 10, "June" : 11, "July" : 12}
+        df_month = df.groupby(["month","season"]).agg({"hours_worked": "sum", "cost": "sum"}).reset_index()
+        df_month["month"] = pd.Categorical(df_month["month"], categories=month_order.keys(), ordered=True)
+        df_month = df_month.sort_values("month")
+        df_month = df_month.loc[df_month["month"] != "July", :]
+        fig_month = px.line(df_month, x="month", y="cost" , markers=True, color="season", labels={"cost": "Opptjent Beløp (NOK)", "hours_worked": "Arbeidede Timer"})
+        st.plotly_chart(fig_month, use_container_width=True)
+
+        #st.dataframe(df)
+
+        season = st.selectbox("Velg sesong", options=sorted(df["season"].dropna().unique(), key=str,reverse = True), index=0)
+        
+        if season:
+            df_season = df.loc[df["season"] == season, :].copy()
+            st.markdown(f"## Detaljert Oversikt for Sesong {season}")
+
+            # ===== bar per gruppe
+            show_hours = st.toggle("Vis arbeidede timer", key="show_hours_toggle")
+            fig = px.bar(
+                df_season,
+                x="gruppe",
+                y="cost" if not show_hours else "hours_worked",
+                color="prosjekt",
+                #barmode="group",
+            )
+            st.plotly_chart(fig, use_container_width=True)
+
+
+            dfg = df_season.groupby(["worker_name","role"]).agg({"cost": "sum", "hours_worked": "sum"}).reset_index()
+            # ====== 
+            type = st.radio(
+                "Vis fordeling av:",
+                options=["cost", "hours_worked"],
+                format_func=lambda x: "Opptjent beløp (NOK)" if x == "cost" else "Arbeidede timer",
+                key=f"{self.__class__.__name__}_dist_type_{season}_{str(uuid.uuid4())}"
+            )
+            label = "opptjente beløp" if type == "cost" else "arbeidede timer"
+            st.markdown(f"## Fordeling av individuelle {label} per sesong {season}")
+            cols = st.columns(2)
+            cols[0].metric(f"Antall individer", dfg["worker_name"].nunique())
+            cols[1].metric(f"Gjennomsnittlig {label}", f"{int(dfg[type].mean()):,} NOK")
+            fig = px.histogram(dfg, x=type, nbins=50, color="role", barmode="overlay", opacity=0.6)
+            st.plotly_chart(fig, use_container_width=True, key=f"{self.__class__.__name__}_dist_{type}_{season}_{str(uuid.uuid4())}")
+            
+            
 
 
 class AnnualReviewComponent(SeasonBase):

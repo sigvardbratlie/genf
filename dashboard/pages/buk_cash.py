@@ -18,13 +18,14 @@ api = get_supabase_api()
 bq_module = get_bigquery_module()
 SidebarComponent().sidebar_setup(disable_datepicker=False, disable_custom_datepicker=False)   
 st.title("Buk.cash API")
-if "show_date_dialog" not in st.session_state:
-    st.session_state.show_date_dialog = False
+
 
 tabs = st.tabs(["Timer", "Brukere", "Jobber"])
 
 #Timer
 with tabs[0]:
+    if "show_date_dialog" not in st.session_state:
+        st.session_state.show_date_dialog = False
     st.info(f"Viser for periode {st.session_state.dates[0]} til {st.session_state.dates[1]}")
     # ==== DATA CLEANING =====
     df = api.fetch_job_logs(from_date=st.session_state.dates[0], to_date=st.session_state.dates[1])
@@ -38,19 +39,20 @@ with tabs[0]:
     if st.session_state.show_date_dialog:
         change_dates_dialog(msg)
 
-    st.markdown(f"First registation : {df['date_completed'].min()} - Last registration: {df['date_completed'].max()}")
-    st.dataframe(df, use_container_width=True)
-    
-    
-    cols  = st.columns(3)
-    with cols[0]:
-        DownloadComponent().render_csv_download(df, filename="buk_cash")
-    
-    with cols[1]:
-        DownloadComponent().render_xlsx_download(df, filename="buk_cash")
-    with cols[2]:
-        DownloadComponent().render_bigquery_update(df = df, bq_module=bq_module, target_table="raw.job_logs", write_type="merge")
-    
+    if not df.empty:
+        st.markdown(f"First registation : {df['date_completed'].min()} - Last registration: {df['date_completed'].max()}")
+        st.dataframe(df, use_container_width=True)
+        
+        
+        cols  = st.columns(3)
+        with cols[0]:
+            DownloadComponent().render_csv_download(df, filename="buk_cash")
+        
+        with cols[1]:
+            DownloadComponent().render_xlsx_download(df, filename="buk_cash")
+        with cols[2]:
+            DownloadComponent().render_bigquery_update(df = df, bq_module=bq_module, target_table="raw.job_logs", write_type="merge")
+        
 #Brukere
 with tabs[1]:
     # ======= UPDATE MEMBERS =======
@@ -59,7 +61,7 @@ with tabs[1]:
     members_bc = pd.DataFrame(data)
     members_bc = members_bc.loc[members_bc["role"] != "parent"].copy()
     members_bc["date_of_birth"] = pd.to_datetime(members_bc["date_of_birth"], errors='coerce', format="%Y-%m-%d")
-    members_bc["role"] = members_bc.apply(lambda row: api.apply_role(row["date_of_birth"]) if pd.notnull(row["date_of_birth"]) else "unknown", axis=1)
+    members_bc["role"] = members_bc["date_of_birth"].apply(lambda x: api.apply_current_role(x) if pd.notnull(x) else "unknown")
     members_bc["birth_year"] = members_bc["date_of_birth"].dt.year
     members_bc["age"] = (datetime.now() - members_bc["date_of_birth"]).dt.days / 365
     #st.dataframe(members_bc, use_container_width=True)
@@ -91,10 +93,17 @@ with tabs[1]:
         df_members = df_members.loc[(df_members["name"].isin(name) if name else df_members.index) & (df_members["id"].astype(str).isin(worker_id) if worker_id else df_members.index),:]
 
         cols = st.columns(3)
+        cols[1].metric("Antall medlemmer", df_members["id"].nunique())
+
+        cols = st.columns(3)
         
         cols[0].metric("Antall mentorer", df_members.loc[df_members["role"]=="mentor","id"].nunique())
         cols[1].metric("Antall hjelpementorer", df_members.loc[df_members["role"]=="hjelpementor","id"].nunique())
         cols[2].metric("Antall GENF", df_members.loc[df_members["role"]=="genf","id"].nunique())
+
+        cols = st.columns(2)
+        cols[0].metric("Antall medlemmer under 13 år", df_members.loc[df_members["role"]=="u13","id"].nunique())
+        cols[1].metric("Antall medlemmer med ukjent alder", df_members.loc[df_members["role"]=="unknown","id"].nunique())
 
         
         st.dataframe(df_members, use_container_width=True)

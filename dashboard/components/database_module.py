@@ -23,8 +23,9 @@ class DatabaseModule(ABC):
 
     def get_current_season(self)-> str:
         year, month = datetime.now().year, datetime.now().month
+        year = str(year).replace("20","")
         if month < 8:
-            year = str(year).replace("20","")
+
             return f'{int(year)-1}/{year}'
         else:
             return f'{year}/{int(year)+1}'
@@ -71,6 +72,54 @@ class DatabaseModule(ABC):
         except Exception as e:
             logger.error(f"Error applying role for birth_date {birth_date}: {e}")
             return None
+
+    
+    def apply_current_role(self, birth_date: datetime | date) -> str | None:
+        if birth_date is None or (isinstance(birth_date, float) and pd.isna(birth_date)):
+            logger.warning("Birth date is missing. Cannot determine role.")
+            return None
+        
+        if isinstance(birth_date, str):
+            try:
+                birth_date = datetime.strptime(birth_date, "%Y-%m-%d").date()
+            except ValueError as e:
+                logger.error(f"Error parsing birth_date string {birth_date}: {e}")
+                return None
+        if isinstance(birth_date, datetime):
+            birth_date = birth_date.date()
+        age = (datetime.now().date() - birth_date).days / 365.25
+        if not age:
+            logger.warning(f"Could not determine age from birth_date {birth_date}.")
+            return None
+        if datetime.now().year - birth_date.year < 13:
+            #logger.info(f"User is under 13 years old (age: {age:.2f}). Assigning role 'u13'.")
+            return "u13"
+        if age < 13:
+            #logger.info(f"User is under 13 years old (age: {age:.2f}). Assigning role 'u13'.")
+            return "u13"
+        
+        season = self.get_current_season()
+        year = int(f'20{season.split("/")[1]}')
+        if not year:
+            raise ValueError(f"Could not determine year from season {season}.")
+        
+        diff = year - birth_date.year
+        if not diff:
+            raise ValueError(f"Could not determine age difference. birth_date: {birth_date}, current season: {season}, year: {year}")
+        if diff <= 16 and diff >= 14:
+            #logger.info(f"User is between 14 and 16 years old (age: {age:.2f}). Assigning role 'genf'.")
+            return "genf"
+        elif diff <= 18 and diff >= 17:
+            #logger.info(f"User is between 17 and 18 years old (age: {age:.2f}). Assigning role 'hjelpementor'.")
+            return "hjelpementor"
+        else:
+            #logger.info(f"User is 19 years or older (age: {age:.2f}). Assigning role 'mentor'. birth_date: {birth_date}, current season: {season}, year: {year}, diff: {diff}")
+            return "mentor"
+
+        
+        
+        
+        
  
     def filter_df_by_dates(self, df: pd.DataFrame, dates : tuple = (), date_col: str = "date_completed") -> pd.DataFrame:
         if date_col not in df.columns:
@@ -167,6 +216,8 @@ class DatabaseModule(ABC):
         '''
         if not work_type:
             return None
+        if "gersjoen" in work_type:
+            return "gjersjoen"
         return work_type.split("_")[0] if "_" in work_type else work_type
     def mk_prosjekt(self, work_type : str):
         if not work_type:
@@ -232,7 +283,8 @@ class BigQueryModule(DatabaseModule):
         df = query_job.result().to_dataframe()
         return df
     
-    def load_registrations(self,from_date : str | None = None , to_date : str | None = None) -> pd.DataFrame:
+    @st.cache_data(ttl=3600,show_spinner=False)
+    def load_registrations(_self,from_date : str | None = None , to_date : str | None = None) -> pd.DataFrame:
         query = """SELECT * FROM registrations.seasons"""
         if from_date and to_date:
             query = f"""SELECT * FROM registrations.seasons
@@ -243,7 +295,7 @@ class BigQueryModule(DatabaseModule):
         elif to_date and not from_date:
             query = f"""SELECT * FROM registrations.seasons
                         WHERE date_completed <= '{to_date}'"""
-        data = self.run_query(query)
+        data = _self.run_query(query)
         data.replace({"<NA>": None, pd.NaT: None,np.nan : None}, inplace=True)
         data["hours_worked"] = pd.to_numeric(data["hours_worked"], errors="coerce")
         data["cost"] = pd.to_numeric(data["cost"], errors="coerce")
@@ -779,8 +831,10 @@ class SupaBaseApi(DatabaseModule):
         df["units_completed"] = df["units_completed"].fillna(0)
         return df
     
+@st.cache_resource(show_spinner=False)
 def get_supabase_api():
     return SupaBaseApi()
 
+@st.cache_resource(show_spinner=False)
 def get_bigquery_module():
     return BigQueryModule()
