@@ -41,6 +41,28 @@ class SeasonBase:
         ].sum().sum()
         return float(y1_price + y2_price)
 
+    def _calc_camp_cost(self, role : str, season : str | None= None) -> int:
+        if not season:
+            season = self.bq.get_current_season()
+
+        year = int("20" + season.split("/")[1])
+
+        if year not in self.camp_rates["year"].values:
+            logger.warning(f"Camp rates for year {year} not found in camp_rates DataFrame.")
+            return None
+
+        n_camps = 3
+
+        if role == "genf":
+            return self.camp_rates.loc[self.camp_rates["year"] == year, "u16"].values[0] * n_camps
+        elif role == "hjelpementor":
+            return self.camp_rates.loc[self.camp_rates["year"] == year, "u18"].values[0] * n_camps
+        elif role == "mentor":
+            return self.camp_rates.loc[self.camp_rates["year"] == year, "o18"].values[0] * n_camps
+        else:
+            logger.warning(f"Unknown role '{role}' for camp cost calculation.")
+            return None
+
     def _prepare_rates(self) -> pd.DataFrame:
         raw = st.session_state.get("rates")
         if not raw:
@@ -48,8 +70,9 @@ class SeasonBase:
         df = pd.DataFrame(raw) if isinstance(raw, list) else raw.copy()
         if "season" in df.columns and "sesong" not in df.columns:
             df = df.rename(columns={"season": "sesong"})
-        df["camp_u18"] = df["sesong"].apply(lambda s: self._get_camp_price_season(s, u18=True))
-        df["camp_o18"] = df["sesong"].apply(lambda s: self._get_camp_price_season(s, u18=False))
+        df["camp_u16"] = df["sesong"].apply(lambda x: self._calc_camp_cost("u16", x))
+        df["camp_u18"] = df["sesong"].apply(lambda x: self._calc_camp_cost("u18", x))
+        df["camp_o18"] = df["sesong"].apply(lambda x: self._calc_camp_cost("o18", x))
         return df
 
     def _filter_by_role(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -159,20 +182,12 @@ class SeasonBase:
 
     def create_season_data(self,df :  pd.DataFrame):
         r = self.bq.get_season_count()
+        
         avg_data = df.groupby(["season","role"]).agg({"cost" : "sum"}).reset_index()
         comb = pd.merge(avg_data, r, on=["season","role"], how="left").fillna(0)
-        comb = comb.loc[comb["role"].isin(["genf", "hjelpementor"]), :]
+        comb = comb.loc[comb["role"].isin(["genf"]), :]
         comb["avg_cost_per_person"] = comb["cost"] / comb["count"]
-
-        def apply_camp_cost(season : str, role : str):
-            if role in ["genf", "hjelpementor"]:
-                return self._get_camp_price_season(season, u18=False)
-            elif role == "mentor":
-                return self._get_camp_price_season(season, u18=True)
-            else:
-                return 0.0
-            
-        comb["camp_cost"] = comb.apply(lambda row: apply_camp_cost(row["season"], row["role"]), axis=1)
+        comb["camp_cost"] = comb.apply(lambda row: self._calc_camp_cost(row["role"], row["season"]), axis=1)
         comb["total_camp_cost"] = comb["count"] * comb["camp_cost"]
         return comb
     
@@ -215,8 +230,8 @@ class SeasonalReviewComponent(SeasonBase):
                 continue
             u18_mask = bar_data["role"].isin(["genf", "hjelpementor"]) & (bar_data["season"] == season)
             o18_mask = (bar_data["role"] == "mentor") & (bar_data["season"] == season)
-            bar_data.loc[u18_mask, "goal"] = row["camp_u18"].values[0]
-            bar_data.loc[o18_mask, "goal"] = row["camp_o18"].values[0]
+            #bar_data.loc[u18_mask, "goal"] = row["camp_u18"].values[0]
+            #bar_data.loc[o18_mask, "goal"] = row["camp_o18"].values[0]
         return bar_data
 
     def render_active_members(self, bar_data: pd.DataFrame):
@@ -301,7 +316,17 @@ class SeasonalReviewComponent(SeasonBase):
 
     def render_genf_goal_comparison(self, data: pd.DataFrame):
         st.markdown("## Opptjent vs Mål for Genf og Hjelpementorer")
+        current_season = self.bq.get_current_season()
+
         comb = self.create_season_data(data)
+        st.dataframe(comb)
+        cost_current_season = comb.loc[comb["season"] == self.bq.get_current_season(), "avg_cost_per_person"].values[0] if not comb.loc[comb["season"] == self.bq.get_current_season(), "avg_cost_per_person"].empty else 0
+        total_camp_cost_current_season = comb.loc[comb["season"] == self.bq.get_current_season(), "total_camp_cost"].values[0] if not comb.loc[comb["season"] == self.bq.get_current_season(), "total_camp_cost"].empty else 0
+        st.write(cost_current_season, total_camp_cost_current_season, current_season)
+        st.metric(label="Total Opptjent vs Mål Ratio", 
+                  value=f"{cost_current_season / total_camp_cost_current_season:.2%}" if total_camp_cost_current_season > 0 else "N/A", 
+                 # delta=f"{cost_current_season:,.0f} NOK / {total_camp_cost_current_season:,.0f} NOK"
+                  )
         key = f"{self.__class__.__name__}_genf_goal_comparison"
         fig = go.Figure()
         fig.add_trace(go.Bar(x=comb["season"].astype(str), y=comb["total_camp_cost"], name="Mål", marker_color="indianred"))
@@ -511,9 +536,9 @@ class AnnualReviewComponent(SeasonBase):
 
         self.render_avg_per_period_per_role(data_per_year, "year")
         st.divider()
-        self.render_cost_vs_goal_yearly(df_active)
+        #self.render_cost_vs_goal_yearly(df_active)
         st.divider()
-        self.render_yearly_costs(df_active)
+        #self.render_yearly_costs(df_active)
         st.divider()
         self.render_prosjekt_stack(df_active)
         st.divider()

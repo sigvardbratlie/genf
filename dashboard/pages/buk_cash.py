@@ -108,7 +108,7 @@ with tabs[1]:
         
         st.dataframe(df_members, use_container_width=True)
 
-        raw_data = pd.DataFrame(data)
+        raw_data = pd.DataFrame(df_members)
         cols  = st.columns(3)
         with cols[0]:
             DownloadComponent().render_csv_download(raw_data, filename="buk_cash")
