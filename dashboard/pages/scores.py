@@ -47,8 +47,18 @@ df = ScoresPage(from_date=dates[0], to_date=dates[1]).df
 st.write(f'Dates range from {df["date_completed"].min()} to {df["date_completed"].max()}')
 supabase = get_supabase_api()
 
-most_hours = st.expander("Hvem har jobbet mest?", expanded=False)
-with most_hours:
+tabs = st.tabs(["detailed per person review","Hvem har jobbet mest?", "Hvem er raskest til å melde seg på jobber?"])
+
+with tabs[0]:
+    st.header("Detailed per person review")
+    st.markdown("This is a detailed review of the hours worked by each person, grouped by year and work type.")
+    slider = st.slider("number of hours cut off", min_value=0, max_value=100, value=10)
+    grouped = df.groupby(["email"])["hours_worked"].sum().reset_index()
+    df_filtered = grouped.loc[grouped["hours_worked"] <= slider, :].sort_values(by="hours_worked", ascending=False)
+    st.dataframe(df_filtered)
+
+#most_hours = st.expander("Hvem har jobbet mest?", expanded=False)
+with tabs[1]:
     st.header("Hvem har jobbet mest?")
     df_25 = df[df["date_completed"].dt.year == 2025]
     st.markdown("The person with the most hours 2025")
@@ -80,8 +90,8 @@ with most_hours:
     imp.sort_values(by="score", ascending=False, inplace=True)
     st.dataframe(imp.head(10))
 
-application = st.expander("Hvem er raskest til å melde seg på jobber?", expanded=False)
-with application:
+#application = st.expander("Hvem er raskest til å melde seg på jobber?", expanded=False)
+with tabs[2]:
     work_requests = supabase.fetch_work_requests()
     work_request_ids = [(wr["id"],wr["approved_at"],wr["desired_start_date"]) for wr in work_requests if wr["approved_at"]]
     applications = []
@@ -109,7 +119,7 @@ with application:
     st.dataframe(application_speed.sort_values(by = "mean", ascending=False))
 
 
-     
+
     
     
     
