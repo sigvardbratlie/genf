@@ -59,22 +59,20 @@ with tabs[1]:
     #st.pills("Velg årskull")
     data = api.fetch_profiles()
     members_bc = pd.DataFrame(data)
-    members_bc = members_bc.loc[members_bc["role"] != "parent"].copy()
+    members_bc = members_bc.loc[(members_bc["role"] != "parent") & (members_bc["deactivated_at"].isna())].copy()
     members_bc["date_of_birth"] = pd.to_datetime(members_bc["date_of_birth"], errors='coerce', format="%Y-%m-%d")
     members_bc["role"] = members_bc["date_of_birth"].apply(lambda x: api.apply_current_role(x) if pd.notnull(x) else "unknown")
     members_bc["birth_year"] = members_bc["date_of_birth"].dt.year
     members_bc["age"] = (datetime.now() - members_bc["date_of_birth"]).dt.days / 365
     #st.dataframe(members_bc, use_container_width=True)
-    birth_year = st.pills("Velg årskull", options=sorted(members_bc["birth_year"].dropna().unique().astype(int).tolist()), default=[], selection_mode="multi")
-
+    #st.dataframe(members_bc, use_container_width=True)
+    options = sorted(members_bc["birth_year"].dropna().unique().astype(int).tolist())
+    birth_year = st.pills("Velg årskull", options=options, default=[], selection_mode="multi")
     if birth_year:
         members_bc = members_bc.loc[members_bc["birth_year"].isin(birth_year),:]
     st.divider()
     with st.container():
-        st.markdown("## Hent medlemsliste fra buk.cash og oppdater database")
-        
-        
-        
+        st.markdown("## Hent medlemsliste fra buk.cash og oppdater database")        
         with st.expander(f"Medlemmer under 13 år (rolle 'u13')", expanded=False):
             for row in members_bc.loc[members_bc["age"]<13,:].itertuples():
                 st.warning(f"{row.first_name} {row.last_name} (ID: {row.id}) er {row.age:.1f} år og har rollen 'u13'. Kostnaden for denne personen vil settes til 0.")
@@ -83,7 +81,7 @@ with tabs[1]:
                 st.error(f"{row.first_name} {row.last_name} (ID: {row.id}) har ukjent alder og får rollen 'unknown'. Vennligst sjekk fødselsdatoen for denne personen.")
         
         # Create display dataframe with datetime column
-        df_members = members_bc[["id","custom_id","email","role","first_name","last_name","bank_account_number","date_of_birth"]].copy()
+        df_members = members_bc[["id","created_at","custom_id","email","role","first_name","last_name","bank_account_number","date_of_birth"]].copy()
         df_members["name"] = df_members["first_name"] + " " + df_members["last_name"]
         
         sel_cols = st.columns(2)
