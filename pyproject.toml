@@ -14,5 +14,6 @@ members = [
     "dashboard",
     "contest",
     "survey",
+    "jobbfordeling",
     "playground",
 ]
