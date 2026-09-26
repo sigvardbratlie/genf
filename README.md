@@ -22,6 +22,9 @@ An application for managing and conducting contests within GENF.
 ### 📋 [Survey](survey/)
 Tools for handling surveys and analyzing results.
 
+### 🗂️ [Jobbfordeling](jobbfordeling/)
+Web app (Next.js + Supabase) for admins that splits Saturday sign-ups into sub-jobs and draws shift plans from a fair rotation queue.
+
 ## Getting Started
 
 ### Prerequisites
@@ -60,6 +63,7 @@ Each module has its own README with specific instructions. See:
 genf/
 ├── dashboard/          # Main analytics dashboard
 ├── survey/             # Surveys
+├── jobbfordeling/      # Job allocation web app (Next.js + Supabase)
 ├── pyproject.toml      # Workspace configuration
 └── README.md           # This file
 ```

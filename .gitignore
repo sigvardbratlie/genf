@@ -22,4 +22,8 @@ config/
 
 playground/
 contest/
-jobbfordeling/data/
+
+# jobbfordeling trenger sine JSON-filer (unntak fra *json over)
+!jobbfordeling/package.json
+!jobbfordeling/package-lock.json
+!jobbfordeling/tsconfig.json
