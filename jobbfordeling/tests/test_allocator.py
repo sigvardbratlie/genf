@@ -7,13 +7,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from allocator import Person, Slot, allocate_saturday, allocate_shifts  # noqa: E402
 
 
-def people(role: str, n: int, gender: str | None = None, prefix: str = "") -> list[Person]:
-    genders = [gender] * n if gender else ["M" if i % 2 else "K" for i in range(n)]
-    return [Person(f"{prefix}{role}{i}", f"{role} {i}", role, genders[i]) for i in range(n)]
+def people(role: str, n: int) -> list[Person]:
+    return [Person(f"{role}{i}", f"{role} {i}", role) for i in range(n)]
 
 
-def slot(id: str, genf=0, hm=0, mentor=0, pref="likegyldig", date=None) -> Slot:
-    return Slot(id, id, {"genf": genf, "hjelpementor": hm, "mentor": mentor}, pref, date)
+def slot(id: str, genf=0, hm=0, mentor=0, date=None) -> Slot:
+    return Slot(id, id, {"genf": genf, "hjelpementor": hm, "mentor": mentor}, date)
 
 
 # ---------- lørdag ----------
@@ -41,21 +40,6 @@ def test_saturday_shortage_is_spread_evenly():
     sizes = sorted(len(ps) for ps in result.assigned.values())
     assert sizes == [3, 4]
     assert sum(s["genf"] for s in result.shortages.values()) == 3
-
-
-def test_saturday_strict_gender_respected_and_reserved_first():
-    pool = people("genf", 4, "M", "m") + people("genf", 4, "K", "k")
-    # "a" har ikke krav og står først, men "b" skal likevel få alle guttene
-    result = allocate_saturday(pool, [slot("a", genf=4), slot("b", genf=4, pref="gutter")], seed=4)
-    assert all(p.gender == "M" for p in result.assigned["b"])
-    assert len(result.assigned["b"]) == 4
-
-
-def test_saturday_mixed_gender_is_balanced():
-    pool = people("genf", 10, "M", "m") + people("genf", 10, "K", "k")
-    result = allocate_saturday(pool, [slot("a", genf=6, pref="blandet"), slot("b", genf=6, pref="blandet")], seed=5)
-    for ps in result.assigned.values():
-        assert Counter(p.gender for p in ps) == {"M": 3, "K": 3}
 
 
 def test_saturday_substitutes_fill_empty_role():

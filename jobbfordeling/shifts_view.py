@@ -6,12 +6,11 @@ from datetime import date, timedelta
 import pandas as pd
 import streamlit as st
 
-from allocator import GENDER_PREFS, ROLES, allocate_shifts
+from allocator import ROLES, allocate_shifts
 from data import queue_state, to_people
 from db import SHIFT_COLUMNS, Database, new_id
 from ui import (
-    NEEDS_COLUMNS, WEEKDAYS, bump, clean_needs, empty_table, fmt_date, gender_label, gender_split,
-    role_label, to_slots, xlsx_download,
+    NEEDS_COLUMNS, WEEKDAYS, bump, clean_needs, empty_table, fmt_date, role_label, to_slots, xlsx_download,
 )
 
 
@@ -92,17 +91,16 @@ def _render_shift_editor(db: Database, plan_id: str, locked: bool) -> pd.DataFra
         start = c[0].date_input("Fra dato", value=date.today(), format="DD.MM.YYYY")
         weeks = c[1].number_input("Antall uker", 1, 8, 4)
         days = c[2].multiselect("Ukedager", range(7), default=[start.weekday()], format_func=lambda d: WEEKDAYS[d])
-        c = st.columns(6)
+        c = st.columns(5)
         name = c[0].text_input("Skift", value="Skift")
         time = c[1].text_input("Tid", value="")
         n_genf = c[2].number_input("Gen-F", 0, 50, 2)
         n_hm = c[3].number_input("Hjelpementor", 0, 50, 1)
         n_mentor = c[4].number_input("Mentor", 0, 50, 1)
-        pref = c[5].selectbox("Kjønn", GENDER_PREFS)
         if st.button("Legg til skift", disabled=not days):
             new = [
                 {"id": new_id(), "date": d.isoformat(), "name": name, "time": time, "n_genf": n_genf,
-                 "n_hjelpementor": n_hm, "n_mentor": n_mentor, "gender_pref": pref}
+                 "n_hjelpementor": n_hm, "n_mentor": n_mentor}
                 for d in (start + timedelta(days=i) for i in range(weeks * 7))
                 if d.weekday() in days
             ]
@@ -181,7 +179,6 @@ def _render_result(db: Database, plan_id: str, plan: pd.Series, members: pd.Data
             people = table[table["shift_id"] == shift.id]
             with col.container(border=True):
                 st.markdown(f"**{shift.name}** {shift.time or ''}")
-                st.caption(gender_split(people) + (f" · krav: {shift.gender_pref}" if shift.gender_pref != "likegyldig" else ""))
                 for role in ROLES:
                     missing = getattr(shift, f"n_{role}") - int((people["group"] == role).sum())
                     if missing > 0:
@@ -193,8 +190,8 @@ def _render_result(db: Database, plan_id: str, plan: pd.Series, members: pd.Data
 
     export = table.assign(
         Dato=table["date"], Tid=table["time"], Skift=table["shift_name"], Navn=table["name"],
-        Rolle=table["group"].map(role_label), Kjønn=table["gender"].map(gender_label), Telefon=table["phone"],
-    )[["Dato", "Tid", "Skift", "Navn", "Rolle", "Kjønn", "Telefon"]]
+        Rolle=table["group"].map(role_label), Telefon=table["phone"],
+    )[["Dato", "Tid", "Skift", "Navn", "Rolle", "Telefon"]]
     with st.expander("📋 Tekst til chat / eksport"):
         lines = [plan["name"], ""]
         for label, group in table.groupby("label", sort=False):

@@ -79,7 +79,7 @@ def current_role(birth_date) -> str:
 
 
 def load_members(db: Database) -> pd.DataFrame:
-    """Aktive medlemmer (ikke foreldre/deaktiverte) med rolle og lokal kjønn/eksludering."""
+    """Aktive medlemmer (ikke foreldre/deaktiverte) med rolle og lokal skiftkø-info."""
     df = fetch_profiles()
     df = df[(df["role"] != "parent") & df["deactivated_at"].isna()].copy()
     df["name"] = (df["first_name"].fillna("") + " " + df["last_name"].fillna("")).str.strip()
@@ -88,14 +88,13 @@ def load_members(db: Database) -> pd.DataFrame:
     df["age"] = ((pd.Timestamp(datetime.now()) - df["date_of_birth"]).dt.days / 365.25).round(1)
 
     df = df.merge(db.get_user_meta(), left_on="id", right_on="user_id", how="left")
-    df["gender"] = df["gender"].where(df["gender"].isin(["M", "K"]), None)
     df["excluded"] = df["excluded"].eq(1)
     df["note"] = df["note"].fillna("")
-    return df[["id", "name", "group", "age", "gender", "excluded", "note", "phone", "email"]].sort_values("name")
+    return df[["id", "name", "group", "age", "excluded", "note", "phone", "email"]].sort_values("name")
 
 
 def to_people(df: pd.DataFrame) -> list[Person]:
-    return [Person(r.id, r.name, r.group, r.gender) for r in df.itertuples()]
+    return [Person(r.id, r.name, r.group) for r in df.itertuples()]
 
 
 def queue_state(db: Database, members: pd.DataFrame) -> pd.DataFrame:

@@ -1,5 +1,5 @@
 """Lokal SQLite-database for alt som ikke finnes i buk.cash:
-kjønn/eksludering per bruker, under-jobber på lørdager, skiftplaner og skiftkø.
+skiftkø-eksludering per bruker, under-jobber på lørdager, skiftplaner og skiftkø.
 """
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ DEFAULT_PATH = Path(os.environ.get("JOBBFORDELING_DB", Path(__file__).resolve().
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS user_meta (
     user_id  TEXT PRIMARY KEY,
-    gender   TEXT,
     excluded INTEGER NOT NULL DEFAULT 0,
     note     TEXT
 );
@@ -33,7 +32,6 @@ CREATE TABLE IF NOT EXISTS sub_job (
     n_genf          INTEGER NOT NULL DEFAULT 0,
     n_hjelpementor  INTEGER NOT NULL DEFAULT 0,
     n_mentor        INTEGER NOT NULL DEFAULT 0,
-    gender_pref     TEXT NOT NULL DEFAULT 'likegyldig',
     sort            INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS sub_job_assignment (
@@ -56,8 +54,7 @@ CREATE TABLE IF NOT EXISTS shift (
     time           TEXT,
     n_genf         INTEGER NOT NULL DEFAULT 0,
     n_hjelpementor INTEGER NOT NULL DEFAULT 0,
-    n_mentor       INTEGER NOT NULL DEFAULT 0,
-    gender_pref    TEXT NOT NULL DEFAULT 'likegyldig'
+    n_mentor       INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS shift_assignment (
     shift_id TEXT NOT NULL REFERENCES shift(id) ON DELETE CASCADE,
@@ -76,8 +73,8 @@ CREATE TABLE IF NOT EXISTS queue_member (
 );
 """
 
-JOB_COLUMNS = ["id", "name", "n_genf", "n_hjelpementor", "n_mentor", "gender_pref"]
-SHIFT_COLUMNS = ["id", "date", "name", "time", "n_genf", "n_hjelpementor", "n_mentor", "gender_pref"]
+JOB_COLUMNS = ["id", "name", "n_genf", "n_hjelpementor", "n_mentor"]
+SHIFT_COLUMNS = ["id", "date", "name", "time", "n_genf", "n_hjelpementor", "n_mentor"]
 
 
 def new_id() -> str:
@@ -108,15 +105,15 @@ class Database:
 
     # ---------- brukere ----------
     def get_user_meta(self) -> pd.DataFrame:
-        return self._df("SELECT user_id, gender, excluded, note FROM user_meta")
+        return self._df("SELECT user_id, excluded, note FROM user_meta")
 
     def upsert_user_meta(self, rows: list[dict]) -> None:
         with self._conn() as con:
             con.executemany(
-                """INSERT INTO user_meta (user_id, gender, excluded, note)
-                   VALUES (:user_id, :gender, :excluded, :note)
+                """INSERT INTO user_meta (user_id, excluded, note)
+                   VALUES (:user_id, :excluded, :note)
                    ON CONFLICT(user_id) DO UPDATE SET
-                     gender = excluded.gender, excluded = excluded.excluded, note = excluded.note""",
+                     excluded = excluded.excluded, note = excluded.note""",
                 rows,
             )
 
@@ -135,8 +132,8 @@ class Database:
             )
             con.execute("DELETE FROM sub_job WHERE work_request_id = ?", (work_request_id,))
             con.executemany(
-                """INSERT INTO sub_job (id, work_request_id, name, n_genf, n_hjelpementor, n_mentor, gender_pref, sort)
-                   VALUES (:id, :work_request_id, :name, :n_genf, :n_hjelpementor, :n_mentor, :gender_pref, :sort)""",
+                """INSERT INTO sub_job (id, work_request_id, name, n_genf, n_hjelpementor, n_mentor, sort)
+                   VALUES (:id, :work_request_id, :name, :n_genf, :n_hjelpementor, :n_mentor, :sort)""",
                 [{**job, "work_request_id": work_request_id, "sort": i} for i, job in enumerate(jobs)],
             )
             # Plasseringer på jobber som er slettet blir "ikke fordelt"
@@ -210,11 +207,11 @@ class Database:
                 (plan_id, *keep),
             )
             con.executemany(
-                """INSERT INTO shift (id, plan_id, date, name, time, n_genf, n_hjelpementor, n_mentor, gender_pref)
-                   VALUES (:id, :plan_id, :date, :name, :time, :n_genf, :n_hjelpementor, :n_mentor, :gender_pref)
+                """INSERT INTO shift (id, plan_id, date, name, time, n_genf, n_hjelpementor, n_mentor)
+                   VALUES (:id, :plan_id, :date, :name, :time, :n_genf, :n_hjelpementor, :n_mentor)
                    ON CONFLICT(id) DO UPDATE SET date = excluded.date, name = excluded.name, time = excluded.time,
                      n_genf = excluded.n_genf, n_hjelpementor = excluded.n_hjelpementor,
-                     n_mentor = excluded.n_mentor, gender_pref = excluded.gender_pref""",
+                     n_mentor = excluded.n_mentor""",
                 [{**s, "plan_id": plan_id} for s in shifts],
             )
 

@@ -7,19 +7,14 @@ from io import BytesIO
 import pandas as pd
 import streamlit as st
 
-from allocator import GENDER_PREFS, ROLE_LABELS, ROLES, Slot
+from allocator import ROLE_LABELS, ROLES, Slot
 
-GENDER_LABELS = {"M": "Gutt", "K": "Jente"}
 WEEKDAYS = ["man", "tir", "ons", "tor", "fre", "lør", "søn"]
 
 NEEDS_COLUMNS = {
     "n_genf": st.column_config.NumberColumn("Gen-F", min_value=0, step=1, default=0),
     "n_hjelpementor": st.column_config.NumberColumn("Hjelpementor", min_value=0, step=1, default=0),
     "n_mentor": st.column_config.NumberColumn("Mentor", min_value=0, step=1, default=0),
-    "gender_pref": st.column_config.SelectboxColumn(
-        "Kjønn", options=list(GENDER_PREFS), default="likegyldig", required=True,
-        help="likegyldig: ingen krav · blandet: jevnt gutter/jenter · gutter/jenter: kun det kjønnet",
-    ),
 }
 
 
@@ -32,10 +27,6 @@ def fmt_date(iso: str | date | None) -> str:
 
 def role_label(role: str) -> str:
     return ROLE_LABELS.get(role, role)
-
-
-def gender_label(gender: str | None) -> str:
-    return GENDER_LABELS.get(gender, "?")
 
 
 def empty_table(columns: list[str]) -> pd.DataFrame:
@@ -54,7 +45,6 @@ def clean_needs(df: pd.DataFrame) -> pd.DataFrame:
     df = df[df["name"] != ""]
     for col in ("n_genf", "n_hjelpementor", "n_mentor"):
         df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0).clip(lower=0).astype(int)
-    df["gender_pref"] = df["gender_pref"].where(df["gender_pref"].isin(GENDER_PREFS), "likegyldig")
     return df
 
 
@@ -64,29 +54,15 @@ def to_slots(df: pd.DataFrame) -> list[Slot]:
             id=r["id"],
             name=r["name"],
             needs={role: int(r[f"n_{role}"]) for role in ROLES},
-            gender_pref=r["gender_pref"],
             date=r.get("date"),
         )
         for r in df.to_dict("records")
     ]
 
 
-def gender_split(people: pd.DataFrame) -> str:
-    boys = int((people["gender"] == "M").sum())
-    girls = int((people["gender"] == "K").sum())
-    unknown = len(people) - boys - girls
-    return f"{boys} gutter · {girls} jenter" + (f" · {unknown} ukjent" if unknown else "")
-
-
-def composition_table(people: pd.DataFrame) -> pd.DataFrame:
-    """Antall per rolle × kjønn."""
-    if people.empty:
-        return pd.DataFrame()
-    table = pd.crosstab(
-        people["group"].map(role_label), people["gender"].map(gender_label), margins=True, margins_name="Totalt"
-    )
-    table.index.name, table.columns.name = "Rolle", None
-    return table
+def role_counts(people: pd.DataFrame) -> str:
+    counts = people["group"].value_counts()
+    return " · ".join(f"{role_label(r)} {int(counts.get(r, 0))}" for r in ROLES)
 
 
 def xlsx_download(sheets: dict[str, pd.DataFrame], filename: str, key: str) -> None:

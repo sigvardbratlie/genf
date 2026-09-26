@@ -7,7 +7,7 @@ import streamlit as st
 from allocator import ROLES
 from data import queue_state
 from db import Database
-from ui import bump, fmt_date, gender_label, role_label
+from ui import bump, fmt_date, role_label
 
 
 def render(db: Database, members: pd.DataFrame) -> None:
@@ -32,7 +32,6 @@ def render(db: Database, members: pd.DataFrame) -> None:
                 "id": q["id"],
                 "Plass": range(1, len(q) + 1),
                 "Navn": q["name"],
-                "Kjønn": q["gender"].map(gender_label),
                 "Status": q["status"],
                 "Skift (låste)": q["shifts"],
                 "Sist": q["last_date"].map(fmt_date),

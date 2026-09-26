@@ -3,14 +3,12 @@
 Standalone Streamlit-app som automatiserer fordeling av jobber.
 
 - **Lørdagsjobb** – velg en jobb fra buk.cash, definer under-jobber (antall Gen-F / hjelpementor /
-  mentor + kjønnskrav) og fordel de påmeldte tilfeldig. Flytt folk manuelt, kopier tekst til chat
+  mentor) og fordel de påmeldte tilfeldig. Flytt folk manuelt, kopier tekst til chat
   eller last ned Excel. Jobbene kan kopieres fra en tidligere lørdag.
-- **Skiftplan** – lag skift for 3–4 uker (dato, tid, antall per rolle, kjønnskrav) og fordel fra køen.
+- **Skiftplan** – lag skift for 3–4 uker (dato, tid, antall per rolle) og fordel fra køen.
 - **Kø** – rettferdig rotasjon: færrest skift trekkes først, ved likt antall den som har ventet lengst,
   resten stokkes tilfeldig. Ingen får nytt skift før alle i rollen har hatt ett. Kun **låste** planer teller.
-- **Brukere** – kjønn og hvem som er med i skiftkøen (finnes ikke i buk.cash, lagres lokalt).
-
-Kjønnskrav per jobb/skift: `likegyldig`, `blandet` (jevnt gutter/jenter), `gutter`, `jenter`.
+- **Brukere** – hvem som er med i skiftkøen (finnes ikke i buk.cash, lagres lokalt).
 
 ## Kjøre
 

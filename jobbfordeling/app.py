@@ -35,9 +35,6 @@ except Exception as e:
 
 with st.sidebar:
     st.metric("Aktive medlemmer", len(members))
-    missing = int(members["gender"].isna().sum())
-    if missing:
-        st.warning(f"{missing} mangler kjønn – sett det under **Brukere**.")
 
 tabs = st.tabs(["🛠️ Lørdagsjobb", "📅 Skiftplan", "🔁 Kø", "👥 Brukere"])
 with tabs[0]:

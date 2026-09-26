@@ -10,8 +10,7 @@ from allocator import ROLES, allocate_saturday
 from data import fetch_applications, fetch_upcoming_work_requests, to_people
 from db import JOB_COLUMNS, Database, new_id
 from ui import (
-    NEEDS_COLUMNS, bump, clean_needs, composition_table, empty_table, fmt_date, gender_label, gender_split,
-    role_label, to_slots, xlsx_download,
+    NEEDS_COLUMNS, bump, clean_needs, empty_table, fmt_date, role_counts, role_label, to_slots, xlsx_download,
 )
 
 NOT_ASSIGNED = "— Ikke fordelt —"
@@ -46,21 +45,13 @@ def render(db: Database, members: pd.DataFrame) -> None:
 
 
 def _render_signups(apps: pd.DataFrame, signed: pd.DataFrame) -> None:
-    cols = st.columns([1, 2])
-    cols[0].metric("Påmeldte", len(apps))
-    cols[0].caption(gender_split(signed))
-    cols[1].dataframe(composition_table(signed), width="stretch")
+    st.metric("Påmeldte", len(apps))
+    st.caption(role_counts(signed))
 
     outside = apps[~apps["user_id"].isin(signed["id"])]
     if not outside.empty:
         names = ", ".join((outside["user_first_name"] + " " + outside["user_last_name"].fillna("")).str.strip())
         st.warning(f"Påmeldt, men ikke aktivt medlem (forelder/deaktivert) – blir ikke fordelt: {names}")
-    no_gender = signed[signed["gender"].isna()]
-    if not no_gender.empty:
-        st.warning(
-            f"{len(no_gender)} påmeldte mangler kjønn (sett det under **Brukere**): "
-            + ", ".join(no_gender["name"])
-        )
     odd = signed[~signed["group"].isin(ROLES)]
     if not odd.empty:
         st.info(
@@ -154,7 +145,7 @@ def _render_assignments(db: Database, wr_id: str, wr: dict, signed: pd.DataFrame
     name_by_id = dict(zip(jobs["id"], jobs["name"]))
     id_by_name = {v: k for k, v in name_by_id.items()}
 
-    table = signed[["id", "name", "group", "gender", "phone"]].copy()
+    table = signed[["id", "name", "group", "phone"]].copy()
     table["job"] = table["id"].map(lambda u: name_by_id.get(assignment.get(u), NOT_ASSIGNED))
 
     new = table[~table["id"].isin(assignment)]
@@ -168,18 +159,17 @@ def _render_assignments(db: Database, wr_id: str, wr: dict, signed: pd.DataFrame
 
     with st.expander("✏️ Flytt personer mellom jobber"):
         edited = st.data_editor(
-            table.assign(role=table["group"].map(role_label), kjonn=table["gender"].map(gender_label))[
-                ["id", "name", "role", "kjonn", "job"]
+            table.assign(role=table["group"].map(role_label))[
+                ["id", "name", "role", "job"]
             ].sort_values(["job", "role", "name"]),
             key=f"assign_{wr_id}_{st.session_state.get(f'assign_ver_{wr_id}', 0)}",
             hide_index=True,
             width="stretch",
-            disabled=["name", "role", "kjonn"],
+            disabled=["name", "role"],
             column_config={
                 "id": None,
                 "name": "Navn",
                 "role": "Rolle",
-                "kjonn": "Kjønn",
                 "job": st.column_config.SelectboxColumn(
                     "Jobb", options=[NOT_ASSIGNED, *jobs["name"]], required=True
                 ),
@@ -194,8 +184,8 @@ def _render_assignments(db: Database, wr_id: str, wr: dict, signed: pd.DataFrame
 
     export = table.assign(
         Jobb=table["job"], Navn=table["name"], Rolle=table["group"].map(role_label),
-        Kjønn=table["gender"].map(gender_label), Telefon=table["phone"],
-    )[["Jobb", "Navn", "Rolle", "Kjønn", "Telefon"]].sort_values(["Jobb", "Rolle", "Navn"])
+        Telefon=table["phone"],
+    )[["Jobb", "Navn", "Rolle", "Telefon"]].sort_values(["Jobb", "Rolle", "Navn"])
     with st.expander("📋 Tekst til chat / eksport"):
         st.code(_chat_text(wr, table, jobs), language=None)
         xlsx_download({"Fordeling": export}, f"fordeling_{wr['desired_start_date']}", key=f"xlsx_{wr_id}")
@@ -211,14 +201,13 @@ def _render_overview(table: pd.DataFrame, jobs: pd.DataFrame) -> None:
     for i, (job, people) in enumerate(cards):
         with cols[i % 3].container(border=True):
             st.markdown(f"**{job['name']}** · {len(people)}")
-            st.caption(gender_split(people) + (f" · krav: {job['gender_pref']}" if job.get("gender_pref", "likegyldig") != "likegyldig" else ""))
             for role in ROLES:
                 need = job.get(f"n_{role}")
                 have = int((people["group"] == role).sum())
                 if need is not None and have < need:
                     st.error(f"Mangler {need - have} {role_label(role).lower()}")
             for p in people.sort_values(["group", "name"]).itertuples():
-                st.markdown(f"- {p.name} <small>({role_label(p.group)}, {gender_label(p.gender)})</small>", unsafe_allow_html=True)
+                st.markdown(f"- {p.name} <small>({role_label(p.group)})</small>", unsafe_allow_html=True)
 
 
 def _chat_text(wr: dict, table: pd.DataFrame, jobs: pd.DataFrame) -> str:
