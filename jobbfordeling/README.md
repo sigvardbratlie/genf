@@ -22,9 +22,10 @@ buk.cash. Alt annet lagres i appens eget Supabase-prosjekt – skjemaet ligger i
    `https://jobbfordeling.vercel.app`) og legg `http://localhost:3000/**` til under *Redirect URLs*.
 4. **Authentication → Emails → Magic Link**: bytt lenken i malen til
    ```html
-   <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email">Logg inn</a>
+   <a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=email">Logg inn</a>
    ```
-   Da virker lenken også om den åpnes på en annen enhet enn den som ba om den.
+   Da virker lenken også om den åpnes på en annen enhet enn den som ba om den, og den peker alltid
+   tilbake til den adressen innloggingen startet fra (lokalt eller Vercel).
 5. Legg til hver admin **begge** steder:
    - **Authentication → Users → Add user** (e-post, huk av «Auto Confirm User»)
    - SQL: `insert into admin (email, name) values ('navn@eksempel.no', 'Navn');`
