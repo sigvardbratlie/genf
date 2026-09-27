@@ -4,7 +4,6 @@ import { LoginForm } from "./LoginForm";
 
 const ERRORS: Record<string, string> = {
   "ingen-tilgang": "Du er logget inn, men står ikke på listen over admins. Be en av de andre legge deg til.",
-  lenke: "Innloggingslenken er ugyldig eller utløpt. Be om en ny.",
 };
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
@@ -15,7 +14,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
     <main className="flex flex-1 items-center justify-center p-4">
       <Card className="w-full max-w-sm p-6">
         <h1 className="mb-1 text-xl font-semibold">Jobbfordeling</h1>
-        <p className="mb-5 text-sm text-foreground/60">Logg inn med e-post – du får en lenke tilsendt.</p>
+        <p className="mb-5 text-sm text-foreground/60">Første gang lager du et passord selv.</p>
         {message && <Alert tone="red" className="mb-4">{message}</Alert>}
         {error === "ingen-tilgang" ? (
           <form action={signOut}>

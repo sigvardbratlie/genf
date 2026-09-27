@@ -11,24 +11,24 @@ Webapp for GENF-admins (Next.js + Supabase) som automatiserer fordeling av jobbe
   tilfeldig. Ingen får nytt skift før alle i rollen har hatt ett, og ingen får to skift samme dag.
 - **Brukere** – hvem som er med i skiftkøen, og notater.
 
+Innlogging med e-post og passord; kun e-poster i `admin`-tabellen kommer inn.
+
 Medlemmer, roller (fra fødselsdato, samme regel som dashboardet) og påmeldinger hentes live fra
 buk.cash. Alt annet lagres i appens eget Supabase-prosjekt – skjemaet ligger i [`db-schema.sql`](db-schema.sql).
 
 ## Oppsett av Supabase (én gang)
 
 1. Lag et nytt prosjekt (ikke buk.cash sitt) og kjør hele `db-schema.sql` i **SQL Editor**.
-2. **Authentication → Sign In / Providers**: slå av «Allow new users to sign up».
-3. **Authentication → URL Configuration**: sett *Site URL* til appens adresse (f.eks.
-   `https://jobbfordeling.vercel.app`) og legg `http://localhost:3000/**` til under *Redirect URLs*.
-4. **Authentication → Emails → Magic Link**: bytt lenken i malen til
-   ```html
-   <a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=email">Logg inn</a>
+2. Legg inn admins (bare disse e-postene kan lage bruker – databasen avviser alle andre):
+   ```sql
+   insert into admin (email, name) values ('navn@eksempel.no', 'Navn');
    ```
-   Da virker lenken også om den åpnes på en annen enhet enn den som ba om den, og den peker alltid
-   tilbake til den adressen innloggingen startet fra (lokalt eller Vercel).
-5. Legg til hver admin **begge** steder:
-   - **Authentication → Users → Add user** (e-post, huk av «Auto Confirm User»)
-   - SQL: `insert into admin (email, name) values ('navn@eksempel.no', 'Navn');`
+3. **Authentication → Sign In / Providers → Email**: la «Allow new users to sign up» være **på**, og
+   slå **av** «Confirm email».
+4. Hver admin går til appen, trykker «Første gang? Lag passord» og velger sitt eget passord.
+   Gjør dette rett etter at e-posten er lagt inn, så ingen andre rekker å registrere seg med den.
+
+Glemt passord: slett brukeren under **Authentication → Users** og registrer på nytt.
 
 ## Kjøre lokalt
 

@@ -35,6 +35,21 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     SELECT current_admin_id() IS NOT NULL
 $$;
 
+-- Bare e-poster i admin-tabellen kan registrere seg (gjelder også direkte kall mot Supabase Auth)
+CREATE FUNCTION only_admins_can_sign_up() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM admin WHERE email = lower(NEW.email)) THEN
+        RAISE EXCEPTION 'E-posten % har ikke tilgang', NEW.email;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER only_admins_can_sign_up
+    BEFORE INSERT ON auth.users
+    FOR EACH ROW EXECUTE FUNCTION only_admins_can_sign_up();
+
 CREATE FUNCTION set_updated_at() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public AS $$
 BEGIN
@@ -311,7 +326,10 @@ CREATE POLICY admin_all ON shift              FOR ALL TO authenticated USING (is
 CREATE POLICY admin_all ON shift_assignment   FOR ALL TO authenticated USING (is_admin()) WITH CHECK (is_admin());
 CREATE POLICY admin_all ON plan_unavailable   FOR ALL TO authenticated USING (is_admin()) WITH CHECK (is_admin());
 
--- Ingen tilgang for anonyme (anon-nøkkelen er offentlig)
+-- Innloggede får tabelltilgang (RLS over bestemmer hva de faktisk ser).
+-- Ingen tilgang for anonyme (anon-nøkkelen er offentlig).
+GRANT USAGE ON SCHEMA public TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
 REVOKE ALL ON ALL TABLES    IN SCHEMA public FROM anon;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM anon, public;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated;
