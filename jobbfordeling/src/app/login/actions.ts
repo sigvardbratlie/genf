@@ -16,6 +16,15 @@ function readForm(formData: FormData) {
   };
 }
 
+function describeLoginError(error: { message: string; status?: number; code?: string }): string {
+  if (error.code === "invalid_credentials") return "Feil e-post eller passord.";
+  if (error.code === "email_not_confirmed") return "E-posten er ikke bekreftet. Slå av «Confirm email» i Supabase (se README).";
+  // Nettverksfeil får status 0 – typisk feil NEXT_PUBLIC_SUPABASE_URL
+  if (!error.status) return "Får ikke kontakt med Supabase. Sjekk NEXT_PUBLIC_SUPABASE_URL i .env.local og start appen på nytt.";
+  console.error("Innlogging feilet:", error);
+  return `Innlogging feilet: ${error.message}`;
+}
+
 export async function authenticate(_: LoginState, formData: FormData): Promise<LoginState> {
   const { email, password, mode } = readForm(formData);
   if (!/^\S+@\S+\.\S+$/.test(email)) return { error: "Skriv inn en gyldig e-postadresse." };
@@ -33,7 +42,7 @@ export async function authenticate(_: LoginState, formData: FormData): Promise<L
       if (/database error/i.test(error.message)) {
         return { error: "Denne e-posten har ikke tilgang. Be en av de andre admins legge deg til." };
       }
-      return { error: error.message };
+      return { error: describeLoginError(error) };
     }
     if (!data.session) {
       return { message: "Brukeren er laget, men Supabase krever e-postbekreftelse. Slå av «Confirm email» (se README)." };
@@ -42,7 +51,7 @@ export async function authenticate(_: LoginState, formData: FormData): Promise<L
   }
 
   const { error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) return { error: "Feil e-post eller passord." };
+  if (error) return { error: describeLoginError(error) };
   redirect("/");
 }
 
