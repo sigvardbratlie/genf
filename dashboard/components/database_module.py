@@ -11,7 +11,6 @@ import logging
 from abc import ABC, abstractmethod
 from .models import JobLog, User, WorkRequest, HistoricalJobEntry
 import numpy as np
-import requests
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -784,17 +783,6 @@ class SupaBaseApi(DatabaseModule):
             print(f"Error fetching job applications: {e}")
             raise
 
-    @st.cache_data(ttl=600,show_spinner=False)
-    def get_teams(_self,):
-        url = "https://nmsejeaoxglvbbhftean.supabase.co/functions/v1/admin-get-users"
-        headers = {"x-api-key": st.secrets["gflow"]["API_KEY"]}
-        try:
-            response = requests.get(url, headers=headers)
-            response.raise_for_status()
-            return response.json().get("users")
-        except Exception as e:
-            logger.error(f"Error fetching teams: {e}")
-            raise
     
     def build_combined(self,from_date : str | None = None, to_date : str | None = None, season : str | None = None,rates : list | None = None) -> pd.DataFrame:
         bc_m = self.fetch_profiles()
