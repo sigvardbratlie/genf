@@ -1,0 +1,44 @@
+name: Sync Buk.cash -> BigQuery
+
+on:
+  schedule:
+    # Hver natt 03:17 UTC (04:17/05:17 norsk tid). Gratis på public repo, så daglig koster ingenting.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Bare hent og sjekk, ikke skriv"
+        type: boolean
+        default: false
+  # Lar dashboardet (eller en webhook) trigge synk: POST /repos/{owner}/{repo}/dispatches
+  # med {"event_type": "sync-bukcash"}.
+  repository_dispatch:
+    types: [sync-bukcash]
+  # CI-sjekk: dry-run når sync-koden endres på en feature-branch.
+  push:
+    branches-ignore: [main]
+    paths:
+      - dashboard/scripts/sync_bukcash.py
+      - .github/workflows/sync-bukcash.yml
+
+concurrency:
+  group: sync-bukcash
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Run sync
+        env:
+          SUPABASE_URL: https://qvkdyodpfauvpsamrmew.supabase.co
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          BUKCASH_API_KEY: ${{ secrets.BUKCASH_API_KEY }}
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+        run: uv run dashboard/scripts/sync_bukcash.py ${{ (github.event_name == 'push' || inputs.dry_run) && '--dry-run' || '' }}

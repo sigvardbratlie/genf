@@ -33,25 +33,19 @@ with tabs[0]:
     if df.empty:
         st.session_state.show_date_dialog = True
         msg = "No registrations found for the selected period. Please select a different date range."
-    elif len(df) == 1000:
-        st.session_state.show_date_dialog = True
-        msg = "The selected date range is too wide or no registrations found. Please select a narrower range."
     if st.session_state.show_date_dialog:
         change_dates_dialog(msg)
 
     if not df.empty:
         st.markdown(f"First registation : {df['date_completed'].min()} - Last registration: {df['date_completed'].max()}")
-        st.dataframe(df, use_container_width=True)
+        st.dataframe(df, width="stretch")
         
         
-        cols  = st.columns(3)
+        cols  = st.columns(2)
         with cols[0]:
             DownloadComponent().render_csv_download(df, filename="buk_cash")
-        
         with cols[1]:
             DownloadComponent().render_xlsx_download(df, filename="buk_cash")
-        with cols[2]:
-            DownloadComponent().render_bigquery_update(df = df, bq_module=bq_module, target_table="raw.job_logs", write_type="merge")
         
 #Brukere
 with tabs[1]:
@@ -64,15 +58,16 @@ with tabs[1]:
     members_bc["role"] = members_bc["date_of_birth"].apply(lambda x: api.apply_current_role(x) if pd.notnull(x) else "unknown")
     members_bc["birth_year"] = members_bc["date_of_birth"].dt.year
     members_bc["age"] = (datetime.now() - members_bc["date_of_birth"]).dt.days / 365
-    #st.dataframe(members_bc, use_container_width=True)
-    #st.dataframe(members_bc, use_container_width=True)
+    #st.dataframe(members_bc, width="stretch")
+    #st.dataframe(members_bc, width="stretch")
     options = sorted(members_bc["birth_year"].dropna().unique().astype(int).tolist())
     birth_year = st.pills("Velg årskull", options=options, default=[], selection_mode="multi")
     if birth_year:
         members_bc = members_bc.loc[members_bc["birth_year"].isin(birth_year),:]
     st.divider()
     with st.container():
-        st.markdown("## Hent medlemsliste fra buk.cash og oppdater database")        
+        st.markdown("## Medlemsliste fra Buk.cash")
+        st.caption("BigQuery (`raw.users`, `raw.job_logs`, `raw.hours`) oppdateres automatisk hver natt av sync-jobben.")
         with st.expander(f"Medlemmer under 13 år (rolle 'u13')", expanded=False):
             for row in members_bc.loc[members_bc["age"]<13,:].itertuples():
                 st.warning(f"{row.first_name} {row.last_name} (ID: {row.id}) er {row.age:.1f} år og har rollen 'u13'. Kostnaden for denne personen vil settes til 0.")
@@ -104,28 +99,20 @@ with tabs[1]:
         cols[1].metric("Antall medlemmer med ukjent alder", df_members.loc[df_members["role"]=="unknown","id"].nunique())
 
         
-        st.dataframe(df_members, use_container_width=True)
+        st.dataframe(df_members, width="stretch")
 
         raw_data = pd.DataFrame(df_members)
-        cols  = st.columns(3)
+        cols  = st.columns(2)
         with cols[0]:
             DownloadComponent().render_csv_download(raw_data, filename="buk_cash")
-        
         with cols[1]:
             DownloadComponent().render_xlsx_download(raw_data, filename="buk_cash")
-        with cols[2]:
-            DownloadComponent().render_bigquery_update(raw_data, bq_module=bq_module, target_table="raw.users", write_type="merge")
 
 #Jobber
 with tabs[2]:
     st.markdown("## Jobber")
     data = api.fetch_work_requests(from_date = (date.today() - timedelta(days=30)),)
-    team_users = api.get_teams()
-    df_team_users = pd.DataFrame(team_users)
-    #st.dataframe(team_users, use_container_width=True)
-    if "id" not in df_team_users.columns:
-        st.error("id column not found in team users data")
-    #st.dataframe(data, use_container_width=True)
+    #st.dataframe(data, width="stretch")
     for i in data:
         if i.get("desired_start_date") >= str(date.today()):
             if st.button(f"{i.get('desired_start_date')}: \
@@ -135,10 +122,9 @@ with tabs[2]:
                     job_data = api.fetch_job_applications(work_request_id=i['id'])
                     df_r = pd.DataFrame(job_data).loc[:,["user_id","user_first_name", "user_last_name", "user_email"]]
                     df = pd.merge(df_r, raw_data[["id","date_of_birth"]], left_on="user_id", right_on="id", how="left", suffixes=("","_profile"))
-                    df = pd.merge(df, df_team_users[["id","team_name",]], left_on="user_id", right_on="id", how="left")
                     df["role"] = df["date_of_birth"].apply(lambda x: api.apply_role(x) if pd.notnull(x) else "unknown")
                     df.drop(columns=["id"], inplace=True, errors='ignore')
-                    st.dataframe(df, use_container_width=True)
+                    st.dataframe(df, width="stretch")
                     cols  = st.columns(3)
                     with cols[0]:
                         DownloadComponent().render_csv_download(df, filename="work_requests")

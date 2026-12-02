@@ -40,9 +40,6 @@ SidebarComponent().sidebar_setup(disable_seasonpicker=True)
 api = get_supabase_api()
 df_raw = api.build_combined(from_date=st.session_state.dates[0], to_date=st.session_state.dates[1], season=st.session_state.get("season", None), rates=st.session_state.get("rates", []))
 date_dialog_msg = None
-if len(df_raw) == 1000:
-    st.session_state.show_date_dialog = True
-    date_dialog_msg = "Fetched 1000 records, which may indicate that the result is truncated. Please limit the search in the date filter."
 if df_raw.empty:
     st.session_state.show_date_dialog = True
     date_dialog_msg = "No job logs found for the given date range. Please select a different date range."
@@ -89,7 +86,7 @@ with hours:
     dfg = api.apply_grouping(df, every_sample=every_sample)
     st.dataframe(dfg.style.format({"cost":"{:,.0f} NOK",
                                 "hours_worked":"{:,.1f}",
-                                "units_completed":"{:,.0f}"}),use_container_width=True,height=700)
+                                "units_completed":"{:,.0f}"}),width="stretch",height=700)
     
     
     

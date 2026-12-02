@@ -11,7 +11,6 @@ import logging
 from abc import ABC, abstractmethod
 from .models import JobLog, User, WorkRequest, HistoricalJobEntry
 import numpy as np
-import requests
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -305,95 +304,6 @@ class BigQueryModule(DatabaseModule):
     
     
 
-    def transfer_to_hours(self, ):
-        #read
-        dfh = self.run_query("SELECT * FROM raw.hours LIMIT 5")
-        query = """SELECT 
-                        j.*,
-                        u.date_of_birth,
-                        u.age_category
-                        FROM raw.job_logs j
-                        JOIN raw.users u ON u.id = j.worker_id
-                        WHERE NOT EXISTS 
-                        (SELECT 1 FROM raw.hours h WHERE h.id = j.id)
-                        """
-        df = self.run_query(query)
-        if not isinstance(df, pd.DataFrame):
-            logger.error(f"Query did not return a DataFrame. Got {type(df)} instead.")
-            return 
-        if df.empty:
-            logger.info("No new job logs to transfer to hours.")
-            return
-
-        #transform
-        role_map = {"O18" : "mentor", "U18" : "hjelpementor", "U16" : "genf"}
-        df["age_category"] = df["age_category"].apply(lambda x : role_map.get(x, "unknown"))
-        df.rename(columns={"age_category": "role"}, inplace=True)
-
-        df["worker_name"] = df["worker_first_name"] + " " + df["worker_last_name"]
-        df["worker_name"] = df["worker_first_name"] + " " + df["worker_last_name"]
-        df["date_completed"] = pd.to_datetime(df["date_completed"], unit="s", utc=True).astype("datetime64[us, UTC]")
-        df["date_of_birth"] = pd.to_datetime(df["date_of_birth"], utc=True).astype("datetime64[us, UTC]")
-        drop = list(set(df.columns) - set(dfh.columns))
-        df.drop(columns=drop, inplace=True)
-        df["season"] = df["date_completed"].apply(lambda x: self.apply_season(x))
-
-        #load
-        staging_table_id = "genf-446213.raw.hours_staging"
-        main_table_id = "genf-446213.raw.hours"
-        try:
-            job_config = bigquery.LoadJobConfig(write_disposition="WRITE_TRUNCATE",
-                                                schema = [bigquery.SchemaField("id", "STRING"),
-                                                        bigquery.SchemaField("worker_id", "STRING"),
-                                                        bigquery.SchemaField("work_type", "STRING"),
-                                                        bigquery.SchemaField("date_completed", "TIMESTAMP"),
-                                                        bigquery.SchemaField("hours_worked", "FLOAT"),
-                                                        bigquery.SchemaField("units_completed", "INTEGER"),
-                                                        bigquery.SchemaField("comments", "STRING"),
-                                                        bigquery.SchemaField("role", "STRING"),
-                                                        bigquery.SchemaField("date_of_birth", "TIMESTAMP"),
-                                                        bigquery.SchemaField("work_leader", "STRING"),
-                                                        bigquery.SchemaField("work_type_id", "STRING"),
-                                                        bigquery.SchemaField("worker_name", "STRING")
-                                                        ])
-            
-            load_job = self.client.load_table_from_dataframe(df, staging_table_id, job_config=job_config)
-            load_job.result()
-            print("Data loaded to staging table successfully.")
-        except Exception as e:
-            print(f"Error loading data to staging table: {e}")
-
-        merge_sql = f"""
-            MERGE `{main_table_id}` T
-            USING `{staging_table_id}` S
-            ON T.id = S.id
-            
-            WHEN MATCHED THEN
-            UPDATE SET 
-                T.worker_id = S.worker_id,
-                T.work_type = S.work_type,
-                T.date_completed = S.date_completed,
-                T.hours_worked = S.hours_worked,
-                T.units_completed = S.units_completed,
-                T.role = S.role,
-                T.date_of_birth = S.date_of_birth,
-                T.comments = S.comments,
-                T.work_leader = S.work_leader,
-                T.work_type_id = S.work_type_id,
-                T.worker_name = S.worker_name
-                
-            WHEN NOT MATCHED THEN
-            INSERT (id, worker_id, work_type, date_completed, hours_worked, units_completed, role, date_of_birth, comments, work_leader, work_type_id, worker_name)
-            VALUES (S.id, S.worker_id, S.work_type, S.date_completed, S.hours_worked, S.units_completed, S.role, S.date_of_birth, S.comments, S.work_leader, S.work_type_id, S.worker_name)
-        """
-        try:
-            query_config = bigquery.QueryJobConfig()
-            query_job = self.client.query(merge_sql, job_config=query_config)
-            query_job.result()
-            print("Merge completed successfully.")
-        except Exception as e:
-            print(f"Error during merge: {e}")
-    
     def load_rates(self):
         query = """SELECT * FROM admin.rates"""
         data = self.run_query(query)
@@ -634,8 +544,14 @@ class SupaBaseApi(DatabaseModule):
         
         try:
             # Call the RPC function
-            response = _self.supabase.rpc("get_job_logs_with_api_key", params).execute()
-            data = response.data
+            data, offset = [], 0
+            while True:
+                batch = (_self.supabase.rpc("get_job_logs_with_api_key", params)
+                         .order("id").range(offset, offset + 999).execute().data) or []
+                data.extend(batch)
+                if len(batch) < 1000:
+                    break
+                offset += 1000
             [JobLog.model_validate(record) for record in data] if data else None 
             
             if data is None:
@@ -644,9 +560,6 @@ class SupaBaseApi(DatabaseModule):
             string_cols = ["activity_id", "activity_name"]
             if set(string_cols).issubset(df.columns):
                 df[string_cols] = df[string_cols].fillna("").astype("string")
-            if len(df) == 1000:
-                logger.warning("Fetched 1000 records, which may indicate that the result is truncated. Please limit the search")
-                st.warning("Fetched 1000 records, which may indicate that the result is truncated. Please limit the search in the date filter.")
             if df.empty:
                 logger.info("No job logs found for the given date range.")
                 st.warning("No job logs found for the given date range.")
@@ -784,19 +697,6 @@ class SupaBaseApi(DatabaseModule):
             print(f"Error fetching job applications: {e}")
             raise
 
-    @st.cache_data(ttl=600,show_spinner=False)
-    def get_teams(_self,):
-        url = "https://nmsejeaoxglvbbhftean.supabase.co/functions/v1/admin-get-users"
-        headers = {
-            "x-api-key": "gflow_57c0afe8ebeb78ea3cc84412e6d5a94fd97aca7a1d0bca93"
-        }
-        try:
-            response = requests.get(url, headers=headers)
-            response.raise_for_status()
-            return response.json().get("users")
-        except Exception as e:
-            logger.error(f"Error fetching teams: {e}")
-            raise
     
     def build_combined(self,from_date : str | None = None, to_date : str | None = None, season : str | None = None,rates : list | None = None) -> pd.DataFrame:
         bc_m = self.fetch_profiles()
@@ -808,7 +708,7 @@ class SupaBaseApi(DatabaseModule):
         if df_bc.empty:
             logger.warning("No job logs found for the given date range.")
             return pd.DataFrame()
-        df_bc["season"] = self.get_current_season()
+        df_bc["season"] = pd.to_datetime(df_bc["date_completed"]).apply(self.apply_season)
         bc_m["role"] = bc_m["date_of_birth"].apply(self.apply_current_role)
         df = pd.merge(df_bc, bc_m.loc[:,['id','email',"bank_account_number","role"]], left_on='worker_id', right_on='id', how='left')
         df["worker_name"] = df["worker_first_name"] + " " + df["worker_last_name"]
