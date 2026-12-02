@@ -14,6 +14,12 @@ on:
   # med {"event_type": "sync-bukcash"}.
   repository_dispatch:
     types: [sync-bukcash]
+  # CI-sjekk: dry-run når sync-koden endres på en feature-branch.
+  push:
+    branches-ignore: [main]
+    paths:
+      - dashboard/scripts/sync_bukcash.py
+      - .github/workflows/sync-bukcash.yml
 
 concurrency:
   group: sync-bukcash
@@ -35,4 +41,4 @@ jobs:
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           BUKCASH_API_KEY: ${{ secrets.BUKCASH_API_KEY }}
           GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
-        run: uv run dashboard/scripts/sync_bukcash.py ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: uv run dashboard/scripts/sync_bukcash.py ${{ (github.event_name == 'push' || inputs.dry_run) && '--dry-run' || '' }}
