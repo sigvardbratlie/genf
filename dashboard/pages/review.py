@@ -11,15 +11,6 @@ SidebarComponent().sidebar_setup(disable_seasonpicker=True,disable_datepicker=Fa
 if "rates" not in st.session_state or st.session_state.rates is None:
     st.session_state.rates = get_bigquery_module().load_rates().to_dict(orient="records")
 
-sync_data = st.button("Synkroniser data", icon="🔄")
-if sync_data:
-    bq = get_bigquery_module()
-    try:
-        bq.transfer_to_hours()
-        st.success("Data synkronisert!")
-    except Exception as e:
-        st.error(f"Det skjedde en feil under synkronisering av data: {e}")
-        logger.error(f"Feil under synkronisering av data: {e}", exc_info=True)
 
 tabs = st.tabs(["Sesong", "År","Individuell"])
 with tabs[0]:

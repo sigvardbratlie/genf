@@ -33,9 +33,6 @@ with tabs[0]:
     if df.empty:
         st.session_state.show_date_dialog = True
         msg = "No registrations found for the selected period. Please select a different date range."
-    elif len(df) == 1000:
-        st.session_state.show_date_dialog = True
-        msg = "The selected date range is too wide or no registrations found. Please select a narrower range."
     if st.session_state.show_date_dialog:
         change_dates_dialog(msg)
 
@@ -44,14 +41,11 @@ with tabs[0]:
         st.dataframe(df, use_container_width=True)
         
         
-        cols  = st.columns(3)
+        cols  = st.columns(2)
         with cols[0]:
             DownloadComponent().render_csv_download(df, filename="buk_cash")
-        
         with cols[1]:
             DownloadComponent().render_xlsx_download(df, filename="buk_cash")
-        with cols[2]:
-            DownloadComponent().render_bigquery_update(df = df, bq_module=bq_module, target_table="raw.job_logs", write_type="merge")
         
 #Brukere
 with tabs[1]:
@@ -72,7 +66,8 @@ with tabs[1]:
         members_bc = members_bc.loc[members_bc["birth_year"].isin(birth_year),:]
     st.divider()
     with st.container():
-        st.markdown("## Hent medlemsliste fra buk.cash og oppdater database")        
+        st.markdown("## Medlemsliste fra Buk.cash")
+        st.caption("BigQuery (`raw.users`, `raw.job_logs`, `raw.hours`) oppdateres automatisk hver natt av sync-jobben.")
         with st.expander(f"Medlemmer under 13 år (rolle 'u13')", expanded=False):
             for row in members_bc.loc[members_bc["age"]<13,:].itertuples():
                 st.warning(f"{row.first_name} {row.last_name} (ID: {row.id}) er {row.age:.1f} år og har rollen 'u13'. Kostnaden for denne personen vil settes til 0.")
@@ -107,14 +102,11 @@ with tabs[1]:
         st.dataframe(df_members, use_container_width=True)
 
         raw_data = pd.DataFrame(df_members)
-        cols  = st.columns(3)
+        cols  = st.columns(2)
         with cols[0]:
             DownloadComponent().render_csv_download(raw_data, filename="buk_cash")
-        
         with cols[1]:
             DownloadComponent().render_xlsx_download(raw_data, filename="buk_cash")
-        with cols[2]:
-            DownloadComponent().render_bigquery_update(raw_data, bq_module=bq_module, target_table="raw.users", write_type="merge")
 
 #Jobber
 with tabs[2]:

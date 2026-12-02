@@ -3,24 +3,16 @@ import logging
 import pandas as pd
 from components.database_module import get_bigquery_module,get_supabase_api
 from components.sidebar import SidebarComponent
-from dashboard.utilities import init
+from dashboard.utilities import init, render_sync_status
 import os
 
 logger  = logging.getLogger(__name__)
 
 init()
 SidebarComponent().sidebar_setup(disable_seasonpicker=False,disable_datepicker=False, disable_custom_datepicker=True)
+render_sync_status()
 
 
-sync_data = st.button("Synkroniser data", icon="🔄")
-if sync_data:
-    bq = get_bigquery_module()
-    try:
-        bq.transfer_to_hours()
-        st.success("Data synkronisert!")
-    except Exception as e:
-        st.error(f"Det skjedde en feil under synkronisering av data: {e}")
-        logger.error(f"Feil under synkronisering av data: {e}", exc_info=True)
 
 class ScoresPage:
     def __init__(self, from_date = "2025-08-01", to_date = "2026-08-01"):
