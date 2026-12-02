@@ -12,7 +12,7 @@ wheels/
 
 ia/
 *.env
-*json
+*.json
 config/
 *secrets.toml
 *.csv
