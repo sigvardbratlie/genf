@@ -70,4 +70,4 @@ class PlotlyComponent:
             st.markdown(f"## {title}")
         if description:
             st.markdown(description)
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")

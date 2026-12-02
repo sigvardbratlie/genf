@@ -86,7 +86,7 @@ with hours:
     dfg = api.apply_grouping(df, every_sample=every_sample)
     st.dataframe(dfg.style.format({"cost":"{:,.0f} NOK",
                                 "hours_worked":"{:,.1f}",
-                                "units_completed":"{:,.0f}"}),use_container_width=True,height=700)
+                                "units_completed":"{:,.0f}"}),width="stretch",height=700)
     
     
     

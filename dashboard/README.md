@@ -32,6 +32,22 @@ The GENF Dashboard provides real-time insights into organizational operations ac
 - **Data Processing**: Pandas, NumPy
 - **Authentication**: Google OAuth2, Authlib
 
+## Data pipeline
+
+Dashboardet er read-only. Data hentes av en egen jobb, ikke fra UI-et:
+
+```
+Buk.cash RPC ──► raw.users (upsert) ──► raw.job_logs (fullt speil fra 2026-01-01) ──► raw.hours (MERGE)
+                                                                                       └► registrations.seasons (view med kost)
+```
+
+- Script: `scripts/sync_bukcash.py` (paginerer forbi 1000-raders-taket, verifiserer timer per måned mot `raw.job_logs`).
+- Kjøres hver natt av `.github/workflows/sync-bukcash.yml`, og kan startes manuelt under *Actions → Sync Buk.cash → Run workflow*.
+- Status for hver kjøring logges i `admin.sync_log` og vises øverst på Review-siden.
+- Lokalt: `uv run scripts/sync_bukcash.py --dry-run` (leser `.streamlit/secrets.toml`).
+- GitHub-secrets: `GCP_SA_KEY` (service account-JSON), `BUKCASH_API_KEY`, `SUPABASE_ANON_KEY`.
+- `raw.hours` før 2026-01-01 er historikk fra gammelt system og røres ikke.
+
 ## Installation
 
 1. Navigate to the dashboard folder:
@@ -52,7 +68,7 @@ uv sync
 [supabase]
 SUPABASE_URL = "your-supabase-url"
 SUPABASE_ANON_KEY = "your-anon-key"
-API_KEY = "your-api-key"
+API_KEY = "your-buk-cash-api-key"
 ```
 
 ## Usage

@@ -38,7 +38,7 @@ with tabs[0]:
 
     if not df.empty:
         st.markdown(f"First registation : {df['date_completed'].min()} - Last registration: {df['date_completed'].max()}")
-        st.dataframe(df, use_container_width=True)
+        st.dataframe(df, width="stretch")
         
         
         cols  = st.columns(2)
@@ -58,8 +58,8 @@ with tabs[1]:
     members_bc["role"] = members_bc["date_of_birth"].apply(lambda x: api.apply_current_role(x) if pd.notnull(x) else "unknown")
     members_bc["birth_year"] = members_bc["date_of_birth"].dt.year
     members_bc["age"] = (datetime.now() - members_bc["date_of_birth"]).dt.days / 365
-    #st.dataframe(members_bc, use_container_width=True)
-    #st.dataframe(members_bc, use_container_width=True)
+    #st.dataframe(members_bc, width="stretch")
+    #st.dataframe(members_bc, width="stretch")
     options = sorted(members_bc["birth_year"].dropna().unique().astype(int).tolist())
     birth_year = st.pills("Velg årskull", options=options, default=[], selection_mode="multi")
     if birth_year:
@@ -99,7 +99,7 @@ with tabs[1]:
         cols[1].metric("Antall medlemmer med ukjent alder", df_members.loc[df_members["role"]=="unknown","id"].nunique())
 
         
-        st.dataframe(df_members, use_container_width=True)
+        st.dataframe(df_members, width="stretch")
 
         raw_data = pd.DataFrame(df_members)
         cols  = st.columns(2)
@@ -112,7 +112,7 @@ with tabs[1]:
 with tabs[2]:
     st.markdown("## Jobber")
     data = api.fetch_work_requests(from_date = (date.today() - timedelta(days=30)),)
-    #st.dataframe(data, use_container_width=True)
+    #st.dataframe(data, width="stretch")
     for i in data:
         if i.get("desired_start_date") >= str(date.today()):
             if st.button(f"{i.get('desired_start_date')}: \
@@ -124,7 +124,7 @@ with tabs[2]:
                     df = pd.merge(df_r, raw_data[["id","date_of_birth"]], left_on="user_id", right_on="id", how="left", suffixes=("","_profile"))
                     df["role"] = df["date_of_birth"].apply(lambda x: api.apply_role(x) if pd.notnull(x) else "unknown")
                     df.drop(columns=["id"], inplace=True, errors='ignore')
-                    st.dataframe(df, use_container_width=True)
+                    st.dataframe(df, width="stretch")
                     cols  = st.columns(3)
                     with cols[0]:
                         DownloadComponent().render_csv_download(df, filename="work_requests")
