@@ -787,9 +787,7 @@ class SupaBaseApi(DatabaseModule):
     @st.cache_data(ttl=600,show_spinner=False)
     def get_teams(_self,):
         url = "https://nmsejeaoxglvbbhftean.supabase.co/functions/v1/admin-get-users"
-        headers = {
-            "x-api-key": "gflow_57c0afe8ebeb78ea3cc84412e6d5a94fd97aca7a1d0bca93"
-        }
+        headers = {"x-api-key": st.secrets["gflow"]["API_KEY"]}
         try:
             response = requests.get(url, headers=headers)
             response.raise_for_status()
