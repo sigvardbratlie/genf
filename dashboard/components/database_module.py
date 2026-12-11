@@ -499,6 +499,27 @@ class SupaBaseApi(DatabaseModule):
     def run_query(self, query: str):
         pass
     
+    def _fetch_job_logs_paged(self, params: dict, page_size: int = 1000) -> list[dict]:
+        """Hent alle job logs side for side, sortert på id.
+
+        Stopper først på en tom side, ikke på «færre enn page_size», slik at et lavere
+        max-rows-tak i Supabase ikke gir stille avkutting. Feiler på duplikate id-er.
+        """
+        data, offset = [], 0
+        for _ in range(500):
+            batch = (self.supabase.rpc("get_job_logs_with_api_key", params)
+                     .order("id").range(offset, offset + page_size - 1).execute().data) or []
+            if not batch:
+                break
+            data.extend(batch)
+            offset += len(batch)
+        else:
+            raise RuntimeError("get_job_logs_with_api_key: over 500 sider – paginering virker ikke som forventet")
+        ids = [r.get("id") for r in data]
+        if len(ids) != len(set(ids)):
+            raise RuntimeError(f"get_job_logs_with_api_key: {len(ids) - len(set(ids))} duplikate id-er ved paginering")
+        return data
+
     @st.cache_data(ttl=600, show_spinner=False)
     def fetch_job_logs(_self,
         from_date: Optional[date] = None,
@@ -544,14 +565,7 @@ class SupaBaseApi(DatabaseModule):
         
         try:
             # Call the RPC function
-            data, offset = [], 0
-            while True:
-                batch = (_self.supabase.rpc("get_job_logs_with_api_key", params)
-                         .order("id").range(offset, offset + 999).execute().data) or []
-                data.extend(batch)
-                if len(batch) < 1000:
-                    break
-                offset += 1000
+            data = _self._fetch_job_logs_paged(params)
             [JobLog.model_validate(record) for record in data] if data else None 
             
             if data is None:
