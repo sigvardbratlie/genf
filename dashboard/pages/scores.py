@@ -11,7 +11,7 @@ from components.reviews import (
     GENDER_LABELS, ROLE_COLORS, ROLE_LABELS, _norm_name, add_gender, gender_lookup, active_person_keys, filter_roles, load_review_data, nok, person_stats,
 )
 from components.sidebar import SidebarComponent
-from dashboard.utilities import ROLES, init, render_sync_status
+from dashboard.utilities import ROLES, current_season, init, render_sync_status
 
 logger = logging.getLogger(__name__)
 
@@ -147,27 +147,52 @@ with tabs[0]:
 
 # ───────────── fremgang ─────────────
 with tabs[1]:
-    p0, p1 = _shift_year(d0, -1), _shift_year(d1, -1)
-    st.caption(f"Sammenligner {d0:%d.%m.%Y}–{d1:%d.%m.%Y} med samme periode året før ({p0:%d.%m.%Y}–{p1:%d.%m.%Y}).")
-    before = keep(person_stats(all_df.loc[(all_df["date"] >= p0) & (all_df["date"] <= p1)]))
-    cmp = (stats[["person", "name", "role", "hours_worked", "cost"]]
+    mode = st.segmented_control("Sammenlign", ["periode", "sesong", "år"], default="sesong",
+                                format_func={"periode": "Sidepanel-periode mot året før", "sesong": "Sesong mot sesong",
+                                             "år": "År mot år"}.get, key="scores_cmp_mode") or "sesong"
+    if mode == "periode":
+        a0, a1, b0, b1 = d0, d1, _shift_year(d0, -1), _shift_year(d1, -1)
+        now_df = all_df.loc[(all_df["date"] >= a0) & (all_df["date"] <= a1)]
+        then_df = all_df.loc[(all_df["date"] >= b0) & (all_df["date"] <= b1)]
+        label_now, label_then = f"{a0:%d.%m.%Y}–{a1:%d.%m.%Y}", f"{b0:%d.%m.%Y}–{b1:%d.%m.%Y}"
+        partial_note = ""
+    else:
+        col = "season" if mode == "sesong" else "year"
+        opts = sorted(all_df[col].dropna().unique().tolist(), reverse=True)
+        if len(opts) < 2:
+            opts = opts * 2
+        cc = st.columns(2)
+        label_now = cc[0].selectbox("Periode", opts, index=0, key=f"scores_cmp_now_{mode}")
+        label_then = cc[1].selectbox("Sammenlignet med", opts, index=1 if len(opts) > 1 else 0, key=f"scores_cmp_then_{mode}")
+        # Dag i perioden: pågående sesong/år kuttes på samme dag, slik at sammenligningen er rettferdig
+        day = (all_df["season_day"] if mode == "sesong" else all_df["date_completed"].dt.dayofyear)
+        now_df = all_df.loc[all_df[col] == label_now]
+        is_current = label_now == (current_season() if mode == "sesong" else date.today().year)
+        cut = day[now_df.index].max() if is_current and not now_df.empty else 400
+        then_df = all_df.loc[(all_df[col] == label_then) & (day <= cut)]
+        partial_note = " (begge kuttet på samme dag i perioden, siden valgt periode pågår)" if is_current else ""
+    st.caption(f"Sammenligner **{label_now}** med **{label_then}**{partial_note}.")
+    cur_stats = keep(person_stats(now_df))
+    cur_stats["role"] = cur_stats["role"].map(ROLE_LABELS)
+    before = keep(person_stats(then_df))
+    cmp = (cur_stats[["person", "name", "role", "hours_worked", "cost"]]
            .merge(before[["person", "name", "hours_worked", "cost"]], on="person", how="outer", suffixes=("", "_før")))
     cmp["name"] = cmp["name"].fillna(cmp["name_før"])
     cmp[["hours_worked", "hours_worked_før", "cost", "cost_før"]] = cmp[["hours_worked", "hours_worked_før", "cost", "cost_før"]].fillna(0)
     cmp["endring"] = cmp["hours_worked"] - cmp["hours_worked_før"]
     cmp["endring_pct"] = (cmp["endring"] / cmp["hours_worked_før"]).where(cmp["hours_worked_før"] > 0)
     if before.empty:
-        st.info("Ingen registreringer i samme periode året før – ingenting å sammenligne med.")
+        st.info(f"Ingen registreringer i {label_then} – ingenting å sammenligne med.")
     else:
         min_h = st.slider("Minst antall timer i én av periodene for å være med", 0, 50, 5, key="scores_min_h")
         cmp = cmp.loc[cmp[["hours_worked", "hours_worked_før"]].max(axis=1) >= min_h]
         k = st.columns(3)
-        k[0].metric("Flere timer enn i fjor", int((cmp["endring"] > 0).sum()))
-        k[1].metric("Færre timer enn i fjor", int((cmp["endring"] < 0).sum()))
-        k[2].metric("Nye i år", int(((cmp["hours_worked_før"] == 0) & (cmp["hours_worked"] > 0)).sum()))
+        k[0].metric(f"Flere timer enn i {label_then}", int((cmp["endring"] > 0).sum()))
+        k[1].metric(f"Færre timer enn i {label_then}", int((cmp["endring"] < 0).sum()))
+        k[2].metric(f"Nye i {label_now}", int(((cmp["hours_worked_før"] == 0) & (cmp["hours_worked"] > 0)).sum()))
         cfg = {"name": "Navn", "role": "Rolle",
-               "hours_worked_før": st.column_config.NumberColumn("Timer i fjor", format="%.1f"),
-               "hours_worked": st.column_config.NumberColumn("Timer nå", format="%.1f"),
+               "hours_worked_før": st.column_config.NumberColumn(f"Timer {label_then}", format="%.1f"),
+               "hours_worked": st.column_config.NumberColumn(f"Timer {label_now}", format="%.1f"),
                "endring": st.column_config.NumberColumn("Endring (t)", format="%+.1f"),
                "endring_pct": st.column_config.NumberColumn("Endring", format="percent")}
         show = ["name", "role", "hours_worked_før", "hours_worked", "endring", "endring_pct"]
