@@ -23,8 +23,7 @@ def _bq_job_logs(_bq_module, from_date: date, to_date: date) -> pd.DataFrame:
 
 
 def render_job_log_control(api, bq_module, b0: date, b1: date) -> None:
-    st.caption("Beta: samme rådata fra Supabase som «Timer og lønn», med kontroll av at alt er hentet, "
-               "sammenligning mot BigQuery og oppsummering per person. Fanen «Timer og lønn» er fortsatt fasiten for lønn.")
+    st.caption("Kontroll av rådata fra Supabase: at alt er hentet, avvik mot BigQuery og oppsummering per person.")
     logs = api.fetch_job_logs(from_date=b0, to_date=b1)
     if logs.empty:
         st.info(f"Ingen registreringer i Supabase for {b0:%d.%m.%Y}–{b1:%d.%m.%Y}.")

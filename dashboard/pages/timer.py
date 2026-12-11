@@ -34,7 +34,8 @@ if "rates" not in st.session_state or st.session_state.rates is None:
 if "show_date_dialog" not in st.session_state:
     st.session_state.show_date_dialog = False
 
-st.title("Timer og lønn")
+st.title("Timer og lønn (legacy)")
+st.caption("Gammel versjon, beholdt for sammenligning. Bruk «Timer» i sidepanelet.")
 st.divider()
 SidebarComponent().sidebar_setup(disable_seasonpicker=True)
 api = get_supabase_api()
