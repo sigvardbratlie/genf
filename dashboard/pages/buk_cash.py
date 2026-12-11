@@ -6,7 +6,7 @@ from io import BytesIO
 import logging
 
 from dashboard import init, change_dates_dialog
-from components import SidebarComponent, get_supabase_api, DownloadComponent, get_bigquery_module
+from components import SidebarComponent, get_supabase_api, active_profiles, DownloadComponent, get_bigquery_module
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ with tabs[1]:
     #st.pills("Velg årskull")
     data = api.fetch_profiles()
     members_bc = pd.DataFrame(data)
-    members_bc = members_bc.loc[(members_bc["role"] != "parent") & (members_bc["deactivated_at"].isna())].copy()
+    members_bc = active_profiles(members_bc)
     members_bc["date_of_birth"] = pd.to_datetime(members_bc["date_of_birth"], errors='coerce', format="%Y-%m-%d")
     members_bc["role"] = members_bc["date_of_birth"].apply(lambda x: api.apply_current_role(x) if pd.notnull(x) else "unknown")
     members_bc["birth_year"] = members_bc["date_of_birth"].dt.year
