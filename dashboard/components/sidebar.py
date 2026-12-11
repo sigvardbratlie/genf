@@ -82,6 +82,7 @@ class SidebarComponent:
         with st.sidebar:
             st.page_link(page="main.py", label="🏠 Home")
             st.page_link("pages/timer.py", label = "Timer", icon="⏰")
+            st.page_link("pages/timer_beta.py", label="Timer (Beta)", icon="🧪")
             st.page_link("pages/review.py", label = "Review", icon="📊")
             st.page_link("pages/buk_cash.py", label="Buk.cash", icon="💰")
             st.page_link("pages/scores.py", label="Scores", icon="📈")
