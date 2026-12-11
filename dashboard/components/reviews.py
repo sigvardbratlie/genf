@@ -85,6 +85,90 @@ def active_person_keys() -> set[str]:
     return set(prof["id"].astype(str)) | set("navn:" + names)
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def active_members() -> pd.DataFrame:
+    """Aktive Buk.cash-medlemmer med rolle regnet ut på samme måte som Buk.cash → Medlemmer."""
+    api = get_supabase_api()
+    prof = active_profiles(api.fetch_profiles())
+    if prof.empty:
+        return pd.DataFrame(columns=["id", "name", "role", "email", "key_name"])
+    out = pd.DataFrame({
+        "id": prof["id"].astype(str),
+        "name": (prof["first_name"].fillna("") + " " + prof["last_name"].fillna("")).str.strip(),
+        "role": prof["date_of_birth"].apply(lambda x: api.apply_current_role(x) if pd.notna(x) else None).fillna("unknown"),
+        "email": prof.get("email"),
+    })
+    out["key_name"] = "navn:" + _norm_name(out["name"])
+    return out.reset_index(drop=True)
+
+
+def member_stats(period: pd.DataFrame, history: pd.DataFrame, roles: list[str]) -> pd.DataFrame:
+    """Alle aktive medlemmer med valgte roller, også de uten registreringer i perioden (0).
+
+    Registreringer kobles på Buk.cash-id og i tillegg på navn (gamle rader uten id); begge summeres.
+    """
+    m = active_members()
+    m = m.loc[m["role"].isin(roles)].copy()
+    s = person_stats(period).assign(person=lambda d: d["person"].astype(str)).set_index("person")
+    for col in ["hours_worked", "cost", "saturdays", "n"]:
+        m[col] = m["id"].map(s[col]).fillna(0) + m["key_name"].map(s[col]).fillna(0)
+    last = history.groupby(history["person"].astype(str))["date"].max()
+    last_dt = pd.concat([pd.to_datetime(m["id"].map(last)), pd.to_datetime(m["key_name"].map(last))], axis=1).max(axis=1)
+    m["last_date"] = last_dt.dt.date.where(last_dt.notna(), None)
+    m["person"] = m["id"]
+    m[["saturdays", "n"]] = m[["saturdays", "n"]].astype(int)
+    return m
+
+
+GENDER_LABELS = {"male": "Gutter", "female": "Jenter"}
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def gender_lookup() -> tuple[dict, dict]:
+    """Kjønn fra members.all. Returnerer (person-nøkkel -> kjønn, e-post -> kjønn).
+
+    Buk.cash-profil kobles til members.all via custom_id = person_id, ellers e-post, ellers navn.
+    Verdier: 'male' / 'female'.
+    """
+    m = get_bigquery_module().run_query(
+        "SELECT person_id, email, first_name, last_name, display_name, gender FROM `members.all`")
+    m["g"] = m["gender"].astype(str).str.strip().str.lower().map(
+        {"male": "male", "m": "male", "mann": "male", "gutt": "male",
+         "female": "female", "f": "female", "kvinne": "female", "jente": "female"})
+    m = m.loc[m["g"].notna()]
+    by_pid = dict(zip(m["person_id"].astype(str), m["g"]))
+    by_email = dict(zip(m["email"].astype(str).str.strip().str.lower(), m["g"]))
+    by_name = {}
+    for col in (_norm_name(m["first_name"].fillna("") + " " + m["last_name"].fillna("")), _norm_name(m["display_name"])):
+        by_name.update(dict(zip("navn:" + col, m["g"])))
+    keys = dict(by_name)
+    try:
+        prof = get_supabase_api().fetch_profiles()
+    except Exception:
+        logger.warning("Kunne ikke hente Buk.cash-profiler for kjønnsoppslag", exc_info=True)
+        prof = pd.DataFrame()
+    for p in prof.to_dict("records"):
+        name_key = "navn:" + _norm_name(pd.Series([f"{p.get('first_name') or ''} {p.get('last_name') or ''}"])).iloc[0]
+        g = (by_pid.get(str(p.get("custom_id")).removesuffix(".0")) if p.get("custom_id") is not None else None) \
+            or by_email.get(str(p.get("email") or "").strip().lower()) or by_name.get(name_key)
+        if g:
+            keys[str(p["id"])] = g
+    return keys, by_email
+
+
+def add_gender(df: pd.DataFrame) -> pd.DataFrame:
+    """Legger til kolonnen `gender` ('male'/'female'/NaN) per rad."""
+    try:
+        keys, by_email = gender_lookup()
+    except Exception:
+        logger.warning("Kjønnsoppslag feilet", exc_info=True)
+        return df.assign(gender=np.nan)
+    g = df["person"].astype(str).map(keys)
+    if "email" in df:
+        g = g.fillna(df["email"].astype(str).str.strip().str.lower().map(by_email))
+    return df.assign(gender=g)
+
+
 def filter_roles(df: pd.DataFrame) -> pd.DataFrame:
     roles = [r for r in st.session_state.get("role", ROLES) if r in ROLES] or ROLES
     return df.loc[df["role"].isin(roles)]
@@ -95,6 +179,16 @@ def per_person(df: pd.DataFrame, period_col: str) -> pd.DataFrame:
               .agg(name=("name", "last"), role=("role", "last"), cost=("cost", "sum"),
                    hours_worked=("hours_worked", "sum"), n=("id", "count"), last_date=("date", "max"))
               .reset_index())
+
+
+def person_stats(df: pd.DataFrame) -> pd.DataFrame:
+    """Én rad per person for hele df: timer, opptjent, lørdager, registreringer, sist aktiv."""
+    if df.empty:
+        return pd.DataFrame(columns=["person", "name", "role", "cost", "hours_worked", "n", "last_date", "saturdays"])
+    pp = per_person(df.assign(period="p"), "period").drop(columns="period")
+    sat = df.loc[pd.to_datetime(df["date"]).dt.dayofweek == 5].groupby("person")["date"].nunique()
+    pp["saturdays"] = pp["person"].map(sat).fillna(0).astype(int)
+    return pp
 
 
 def pct_delta(now: float, before: float) -> str | None:
@@ -433,27 +527,36 @@ class IndividualReviewComponent:
         self.df_all = load_review_data()
 
     def render_page(self, from_date: date, to_date: date):
-        df = filter_roles(self.df_all)
-        df = df.loc[(df["date"] >= from_date) & (df["date"] <= to_date)]
-        st.caption(f"Periode {from_date:%d.%m.%Y} – {to_date:%d.%m.%Y} (velg i sidepanelet).")
-        if df.empty:
-            st.info("Ingen registreringer i perioden.")
-            return
-        pp = per_person(df.assign(period="p"), "period").drop(columns="period")
-        pp = pp.loc[pp["person"].astype(str).isin(active_person_keys())]
-        sat = df.loc[pd.to_datetime(df["date"]).dt.dayofweek == 5].groupby("person")["date"].nunique()
-        pp["saturdays"] = pp["person"].map(sat).fillna(0).astype(int)
-        st.caption("Viser kun aktive medlemmer i Buk.cash (deaktiverte er utelatt).")
-        q = st.text_input("Søk etter navn", key="ind_search")
+        roles = [r for r in st.session_state.get("role", ROLES) if r in ROLES] or ROLES
+        df = self.df_all.loc[(self.df_all["date"] >= from_date) & (self.df_all["date"] <= to_date)]
+        st.caption(f"Periode {from_date:%d.%m.%Y} – {to_date:%d.%m.%Y} (velg i sidepanelet). "
+                   "Viser alle aktive medlemmer i Buk.cash, også de uten registreringer i perioden. "
+                   "Rolle er dagens rolle, samme som i Buk.cash → Medlemmer.")
+        pp = member_stats(df, self.df_all, roles)
+        c = st.columns(4)
+        c[0].metric("Aktive medlemmer", len(pp))
+        c[1].metric("Har jobbet", int((pp["n"] > 0).sum()))
+        c[2].metric("Ikke jobbet", int((pp["n"] == 0).sum()))
+        c[3].metric("Opptjent", nok(pp["cost"].sum()))
+        f = st.columns([3, 2, 2])
+        show = f[0].segmented_control("Vis", ["alle", "jobbet", "ikke"], default="alle", key="ind_show",
+                                      format_func={"alle": "Alle", "jobbet": "Har jobbet",
+                                                   "ikke": "Ikke jobbet"}.get) or "alle"
+        max_h = f[1].number_input("Maks timer (0 = ingen grense)", 0, 1000, 0, step=5, key="ind_max_h")
+        q = f[2].text_input("Søk etter navn", key="ind_search")
+        if show == "jobbet":
+            pp = pp.loc[pp["n"] > 0]
+        elif show == "ikke":
+            pp = pp.loc[pp["n"] == 0]
+        if max_h:
+            pp = pp.loc[pp["hours_worked"] <= max_h]
         if q:
             pp = pp.loc[pp["name"].str.contains(q, case=False, na=False)]
-        c = st.columns(3)
-        c[0].metric("Personer", len(pp))
-        c[1].metric("Timer", f"{pp['hours_worked'].sum():,.0f}".replace(",", " "))
-        c[2].metric("Opptjent", nok(pp["cost"].sum()))
+        st.markdown(f"**{len(pp)}** vises")
         pp["role"] = pp["role"].map(ROLE_LABELS)
+        pp = pp.sort_values(["cost", "name"], ascending=[False, True])
         st.dataframe(
-            pp.sort_values("cost", ascending=False)[["name", "role", "hours_worked", "cost", "saturdays", "n", "last_date"]],
+            pp[["name", "role", "hours_worked", "cost", "saturdays", "n", "last_date"]],
             width="stretch", hide_index=True,
             column_config={
                 "name": "Navn", "role": "Rolle",
@@ -461,6 +564,7 @@ class IndividualReviewComponent:
                 "cost": st.column_config.NumberColumn("Opptjent", format="%.0f kr"),
                 "saturdays": st.column_config.NumberColumn("Lørdager", help="Antall ulike lørdager med registrering i perioden"),
                 "n": "Registreringer",
-                "last_date": st.column_config.DateColumn("Sist aktiv", format="DD.MM.YYYY"),
+                "last_date": st.column_config.DateColumn("Sist registrert", format="DD.MM.YYYY",
+                                                         help="Siste registrering noensinne"),
             },
         )
