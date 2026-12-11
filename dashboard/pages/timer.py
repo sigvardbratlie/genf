@@ -39,12 +39,12 @@ st.divider()
 SidebarComponent().sidebar_setup(disable_seasonpicker=True)
 api = get_supabase_api()
 df_raw = api.build_combined(from_date=st.session_state.dates[0], to_date=st.session_state.dates[1], season=st.session_state.get("season", None), rates=st.session_state.get("rates", []))
-date_dialog_msg = None
+# Dialogen vises bare når perioden er tom (flagget ble før aldri nullstilt ved datoendring i sidepanelet),
+# og siden stopper da i stedet for å krasje på manglende kolonner.
+st.session_state.show_date_dialog = df_raw.empty
 if df_raw.empty:
-    st.session_state.show_date_dialog = True
-    date_dialog_msg = "No job logs found for the given date range. Please select a different date range."
-if st.session_state.show_date_dialog:
-    change_dates_dialog(date_dialog_msg)
+    change_dates_dialog("No job logs found for the given date range. Please select a different date range.")
+    st.stop()
 
 df_raw['gruppe'] = df_raw['work_type'].apply(lambda wt: api.mk_gruppe(wt))
 df_raw["prosjekt"] = df_raw["work_type"].apply(lambda wt: api.mk_prosjekt(wt))
@@ -81,7 +81,25 @@ st.write(f'**First registration**: {min_date}, **Last registration**: {max_date}
 
 hours = st.container(width="stretch")
 with hours:
-    api.render_metrics(df, df_raw)
+    # «Fra forrige periode»: hent like lang periode rett før (df_raw inneholder bare valgt periode,
+    # så sammenligningen var tidligere alltid mot 0).
+    _d0, _d1 = st.session_state.dates
+    _p1 = _d0 - timedelta(days=1)
+    _p0 = _p1 - (_d1 - _d0)
+    df_prev = api.build_combined(from_date=_p0, to_date=_p1, season=st.session_state.get("season", None), rates=st.session_state.get("rates", []))
+    if not df_prev.empty:
+        df_prev["gruppe"] = df_prev["work_type"].apply(lambda wt: api.mk_gruppe(wt))
+        df_prev["prosjekt"] = df_prev["work_type"].apply(lambda wt: api.mk_prosjekt(wt))
+        # Bare filtrer forrige periode når gruppe/arbeidstype faktisk er valgt (tomt valg = alle)
+        if set(gruppe) != set(df_raw["gruppe"].dropna().unique()):
+            df_prev = df_prev.loc[df_prev["gruppe"].isin(gruppe)]
+        if set(prosjekt) != set(df_raw["prosjekt"].dropna().unique()):
+            df_prev = df_prev.loc[df_prev["prosjekt"].isin(prosjekt)]
+        if name:
+            df_prev = df_prev[df_prev["worker_name"].isin(name)]
+    else:
+        df_prev = df.iloc[0:0]
+    api.render_metrics(df, df_prev)
     st.divider()
     dfg = api.apply_grouping(df, every_sample=every_sample)
     st.dataframe(dfg.style.format({"cost":"{:,.0f} NOK",

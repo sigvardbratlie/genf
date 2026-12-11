@@ -94,6 +94,8 @@ st.subheader("Sider")
 PAGES = [
     ("pages/timer.py", "Timer og lønn", "⏰",
      "Timer, lønn og kostnader per periode fra BigQuery. Filtrer på navn og rolle, og se utviklingen gjennom sesongen."),
+    ("pages/timer_beta.py", "Timer (Beta)", "🧪",
+     "Samme timer, sammenslåing og nedlasting som Timer, med bedre oversikt, avvik i gruppen og kontroll mot BigQuery."),
     ("pages/review.py", "Review", "📊",
      "Sesong- og årsgjennomgang med nøkkeltall mot i fjor, camp-mål, prosjekter og individuell oversikt over alle aktive medlemmer."),
     ("pages/buk_cash.py", "Buk.cash", "💰",
@@ -101,7 +103,7 @@ PAGES = [
     ("pages/scores.py", "Scores", "📈",
      "Topplister, fremgang mot tidligere perioder, lite aktive medlemmer og hvem som melder seg raskest på jobber."),
 ]
-for row in (PAGES[:2], PAGES[2:]):
+for row in (PAGES[0:2], PAGES[2:4], PAGES[4:]):
     cols = st.columns(2)
     for col, (path, label, icon, text) in zip(cols, row):
         with col.container(border=True):
