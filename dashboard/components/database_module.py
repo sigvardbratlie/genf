@@ -735,6 +735,28 @@ class SupaBaseApi(DatabaseModule):
 def get_supabase_api():
     return SupaBaseApi()
 
+
+def active_profiles(profiles: pd.DataFrame) -> pd.DataFrame:
+    """Buk.cash-profiler som er aktive: ikke foreldre og ikke deaktivert.
+
+    Deaktivert = `deactivated_at` satt (tom streng regnes som ikke satt), eller `is_active`/`active`
+    eksplisitt False, eller `status` != 'active' hvis API-et returnerer slike felt.
+    """
+    if profiles.empty:
+        return profiles
+    keep = pd.Series(True, index=profiles.index)
+    if "role" in profiles:
+        keep &= profiles["role"] != "parent"
+    if "deactivated_at" in profiles:
+        d = profiles["deactivated_at"]
+        keep &= d.isna() | (d.astype(str).str.strip().isin(["", "None", "NaT", "nan"]))
+    for col in ("is_active", "active"):
+        if col in profiles:
+            keep &= profiles[col].fillna(True).astype(bool)
+    if "status" in profiles:
+        keep &= profiles["status"].isna() | (profiles["status"].astype(str).str.lower() == "active")
+    return profiles.loc[keep].copy()
+
 @st.cache_resource(show_spinner=False)
 def get_bigquery_module():
     return BigQueryModule()

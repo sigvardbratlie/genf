@@ -15,7 +15,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from components import get_bigquery_module
+from components.database_module import active_profiles, get_bigquery_module, get_supabase_api
 from dashboard.utilities import ROLES, current_season, season_of
 
 logger = logging.getLogger(__name__)
@@ -75,6 +75,16 @@ def registered_per_season() -> pd.DataFrame:
     return r.loc[r["role"].isin(ROLES)]
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def active_person_keys() -> set[str]:
+    """`person`-nøkler for aktive Buk.cash-medlemmer: profil-id + normalisert navn (for gamle rader uten id)."""
+    prof = active_profiles(get_supabase_api().fetch_profiles())
+    if prof.empty:
+        return set()
+    names = _norm_name(prof["first_name"].fillna("") + " " + prof["last_name"].fillna(""))
+    return set(prof["id"].astype(str)) | set("navn:" + names)
+
+
 def filter_roles(df: pd.DataFrame) -> pd.DataFrame:
     roles = [r for r in st.session_state.get("role", ROLES) if r in ROLES] or ROLES
     return df.loc[df["role"].isin(roles)]
@@ -131,7 +141,8 @@ class SeasonalReviewComponent:
         before = df.loc[(df["season"] == prev) & (df["season_day"] <= cutoff_day)] if prev else df.iloc[0:0]
         return cur, before, prev, cutoff_day
 
-    def render_kpis(self, cur: pd.DataFrame, before: pd.DataFrame, prev: str | None, partial: bool):
+    @staticmethod
+    def render_kpis(cur: pd.DataFrame, before: pd.DataFrame, prev: str | None, partial: bool):
         label = f"vs samme periode {prev}" if prev and partial else (f"vs {prev}" if prev else "")
         n_now, n_before = cur["person"].nunique(), before["person"].nunique()
         c = st.columns(4)
@@ -145,7 +156,8 @@ class SeasonalReviewComponent:
         if label:
             st.caption(f"Endring {label}.")
 
-    def render_role_table(self, cur: pd.DataFrame, before: pd.DataFrame):
+    @staticmethod
+    def render_role_table(cur: pd.DataFrame, before: pd.DataFrame):
         def agg(d):
             return d.groupby("role").agg(personer=("person", "nunique"), timer=("hours_worked", "sum"),
                                          opptjent=("cost", "sum"))
@@ -167,7 +179,9 @@ class SeasonalReviewComponent:
             },
         )
 
-    def render_insights(self, df: pd.DataFrame, cur: pd.DataFrame, before: pd.DataFrame, prev: str | None):
+    @staticmethod
+    def render_insights(cur: pd.DataFrame, before: pd.DataFrame, prev: str | None,
+                        is_current: bool, unit: str = "sesongen"):
         notes: list[str] = []
         if prev and not before.empty:
             # Prosjekter med størst endring
@@ -187,7 +201,7 @@ class SeasonalReviewComponent:
                 gone = ids_before - ids_now
                 unmatched = before["person"].str.startswith("navn:").mean()
                 notes.append(f"**{len(gone)}** av {len(ids_before)} som var aktive på samme tid i {prev} har ikke "
-                             f"registrert noe ennå denne sesongen; **{len(ids_now - ids_before)}** er nye."
+                             f"registrert noe ennå i {unit}; **{len(ids_now - ids_before)}** er nye."
                              + (f" ({unmatched:.0%} av fjorårets rader kunne ikke kobles til en person-id.)"
                                 if unmatched > 0.05 else ""))
         if not cur.empty:
@@ -200,7 +214,7 @@ class SeasonalReviewComponent:
             # Siste registrering, for å avsløre at data ikke er synket
             last = cur["date"].max()
             days = (date.today() - last).days
-            if cur["season"].iloc[0] == current_season() and days > 10:
+            if is_current and days > 10:
                 notes.append(f"⚠️ Siste registrering er {last:%d.%m.%Y} ({days} dager siden). Sjekk at synken går.")
         if notes:
             st.markdown("\n".join(f"- {n}" for n in notes))
@@ -329,7 +343,7 @@ class SeasonalReviewComponent:
         partial = season == current_season()
         st.subheader(f"Sesong {season}" + (f" – hittil (t.o.m. dag {cutoff_day} av sesongen)" if partial else ""))
         self.render_kpis(cur, before, prev, partial)
-        self.render_insights(df, cur, before, prev)
+        self.render_insights(cur, before, prev, partial)
         with st.expander("Per rolle", expanded=False):
             self.render_role_table(cur, before)
         st.divider()
@@ -360,7 +374,22 @@ class AnnualReviewComponent:
             cutoff = inactive_filter_ui("year")
         df = keep_active(df, "year", cutoff)
         this_year = date.today().year
-        st.caption(f"{this_year} er hittil i år.")
+
+        years = sorted(df["year"].unique(), reverse=True)
+        if years:
+            year = st.selectbox("År", years, index=0, key="year_pick")
+            partial = year == this_year
+            doy = df["date_completed"].dt.dayofyear
+            cutoff_doy = doy[df["year"] == year].max() if partial else 366
+            cur = df.loc[(df["year"] == year) & (doy <= cutoff_doy)]
+            prev = year - 1 if (year - 1) in years else None
+            before = df.loc[(df["year"] == prev) & (doy <= cutoff_doy)] if prev else df.iloc[0:0]
+            st.subheader(f"År {year}" + (f" – hittil (t.o.m. {cur['date'].max():%d.%m})" if partial else ""))
+            SeasonalReviewComponent.render_kpis(cur, before, str(prev) if prev else None, partial)
+            SeasonalReviewComponent.render_insights(cur, before, str(prev) if prev else None, partial, unit="år")
+            with st.expander("Per rolle", expanded=False):
+                SeasonalReviewComponent.render_role_table(cur, before)
+            st.divider()
 
         st.markdown("### Totalt per år")
         tot = df.groupby(["year", "role"])[metric].sum().reset_index()
@@ -411,6 +440,10 @@ class IndividualReviewComponent:
             st.info("Ingen registreringer i perioden.")
             return
         pp = per_person(df.assign(period="p"), "period").drop(columns="period")
+        pp = pp.loc[pp["person"].astype(str).isin(active_person_keys())]
+        sat = df.loc[pd.to_datetime(df["date"]).dt.dayofweek == 5].groupby("person")["date"].nunique()
+        pp["saturdays"] = pp["person"].map(sat).fillna(0).astype(int)
+        st.caption("Viser kun aktive medlemmer i Buk.cash (deaktiverte er utelatt).")
         q = st.text_input("Søk etter navn", key="ind_search")
         if q:
             pp = pp.loc[pp["name"].str.contains(q, case=False, na=False)]
@@ -420,12 +453,13 @@ class IndividualReviewComponent:
         c[2].metric("Opptjent", nok(pp["cost"].sum()))
         pp["role"] = pp["role"].map(ROLE_LABELS)
         st.dataframe(
-            pp.sort_values("cost", ascending=False)[["name", "role", "hours_worked", "cost", "n", "last_date"]],
+            pp.sort_values("cost", ascending=False)[["name", "role", "hours_worked", "cost", "saturdays", "n", "last_date"]],
             width="stretch", hide_index=True,
             column_config={
                 "name": "Navn", "role": "Rolle",
                 "hours_worked": st.column_config.NumberColumn("Timer", format="%.1f"),
                 "cost": st.column_config.NumberColumn("Opptjent", format="%.0f kr"),
+                "saturdays": st.column_config.NumberColumn("Lørdager", help="Antall ulike lørdager med registrering i perioden"),
                 "n": "Registreringer",
                 "last_date": st.column_config.DateColumn("Sist aktiv", format="DD.MM.YYYY"),
             },
