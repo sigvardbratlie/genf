@@ -1,7 +1,7 @@
-"""Timer (Beta): samme data, sammenslåing og nedlasting som «Timer», med bedre oversikt, avvik og kontroll.
+"""Timer og lønn: samme data, sammenslåing og nedlasting som legacy-siden (pages/timer.py), med bedre oversikt, avvik og kontroll.
 
 Datagrunnlaget (build_combined → filter_df_by_dates → filtre → apply_grouping) og nedlastingene er bevisst
-identiske med pages/timer.py, fordi lønn betales ut fra dem. Alt annet her er presentasjon og kontroll.
+identiske med legacy-siden pages/timer.py, fordi lønn betales ut fra dem. Alt annet her er presentasjon og kontroll.
 """
 import calendar
 import logging
@@ -22,9 +22,8 @@ if "rates" not in st.session_state or st.session_state.rates is None:
     st.session_state.rates = get_bigquery_module().load_rates().to_dict(orient="records")
 
 SidebarComponent().sidebar_setup(disable_seasonpicker=True, disable_rolepicker=True)
-st.title("Timer og lønn (Beta)")
-st.caption("Samme data, sammenslåing og nedlasting som «Timer». Rollevalget i sidepanelet brukes ikke her, "
-           "akkurat som på «Timer». Gi gjerne beskjed om noe ser annerledes ut enn der.")
+st.title("Timer og lønn")
+st.caption("Direkte fra Buk.cash. Rollevalget i sidepanelet brukes ikke her: alle roller er med i lønnsgrunnlaget.")
 
 api = get_supabase_api()
 d0, d1 = (date.fromisoformat(x) if isinstance(x, str) else x for x in st.session_state.dates)
