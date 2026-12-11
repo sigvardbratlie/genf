@@ -441,6 +441,8 @@ class IndividualReviewComponent:
             return
         pp = per_person(df.assign(period="p"), "period").drop(columns="period")
         pp = pp.loc[pp["person"].astype(str).isin(active_person_keys())]
+        sat = df.loc[pd.to_datetime(df["date"]).dt.dayofweek == 5].groupby("person")["date"].nunique()
+        pp["saturdays"] = pp["person"].map(sat).fillna(0).astype(int)
         st.caption("Viser kun aktive medlemmer i Buk.cash (deaktiverte er utelatt).")
         q = st.text_input("Søk etter navn", key="ind_search")
         if q:
@@ -451,12 +453,13 @@ class IndividualReviewComponent:
         c[2].metric("Opptjent", nok(pp["cost"].sum()))
         pp["role"] = pp["role"].map(ROLE_LABELS)
         st.dataframe(
-            pp.sort_values("cost", ascending=False)[["name", "role", "hours_worked", "cost", "n", "last_date"]],
+            pp.sort_values("cost", ascending=False)[["name", "role", "hours_worked", "cost", "saturdays", "n", "last_date"]],
             width="stretch", hide_index=True,
             column_config={
                 "name": "Navn", "role": "Rolle",
                 "hours_worked": st.column_config.NumberColumn("Timer", format="%.1f"),
                 "cost": st.column_config.NumberColumn("Opptjent", format="%.0f kr"),
+                "saturdays": st.column_config.NumberColumn("Lørdager", help="Antall ulike lørdager med registrering i perioden"),
                 "n": "Registreringer",
                 "last_date": st.column_config.DateColumn("Sist aktiv", format="DD.MM.YYYY"),
             },
