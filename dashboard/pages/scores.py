@@ -6,9 +6,9 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from components.database_module import active_profiles, get_supabase_api
+from components.database_module import get_supabase_api
 from components.reviews import (
-    GENDER_LABELS, ROLE_COLORS, ROLE_LABELS, _norm_name, add_gender, gender_lookup, active_person_keys, filter_roles, load_review_data, nok, person_stats,
+    GENDER_LABELS, ROLE_COLORS, ROLE_LABELS, add_gender, gender_lookup, member_stats, active_person_keys, filter_roles, load_review_data, nok, person_stats,
 )
 from components.sidebar import SidebarComponent
 from dashboard.utilities import ROLES, current_season, init, render_sync_status
@@ -79,7 +79,7 @@ def load_applications(from_date: date, to_date: date) -> pd.DataFrame:
 # ───────────── data ─────────────
 d0, d1 = (_as_date(d) for d in st.session_state.dates)
 roles = [r for r in (st.session_state.get("role") or ROLES) if r in ROLES] or ROLES
-all_df = add_gender(filter_roles(load_review_data()))
+base_df = add_gender(load_review_data())
 
 c = st.columns([3, 2, 2])
 c[0].caption(f"Periode {d0:%d.%m.%Y} – {d1:%d.%m.%Y} · roller: {', '.join(ROLE_LABELS[r] for r in roles)} "
@@ -88,10 +88,11 @@ genders = c[1].pills("Kjønn", list(GENDER_LABELS), format_func=GENDER_LABELS.ge
                      selection_mode="multi", default=[], key="scores_gender")
 only_active = c[2].toggle("Kun aktive i Buk.cash", value=True, key="scores_only_active")
 if genders:
-    unknown = all_df.loc[all_df["gender"].isna(), "person"].nunique()
-    all_df = all_df.loc[all_df["gender"].isin(genders)]
+    unknown = base_df.loc[base_df["gender"].isna(), "person"].nunique()
+    base_df = base_df.loc[base_df["gender"].isin(genders)]
     if unknown:
         st.caption(f"{unknown} personer uten kjent kjønn (ikke funnet i members.all) er utelatt når kjønn er valgt.")
+all_df = filter_roles(base_df)  # registreringsrolle, brukes når «kun aktive» er av og i Fremgang
 period = all_df.loc[(all_df["date"] >= d0) & (all_df["date"] <= d1)]
 active = active_person_keys() if only_active else None
 
@@ -100,7 +101,20 @@ def keep(pp: pd.DataFrame) -> pd.DataFrame:
     return pp if active is None else pp.loc[pp["person"].astype(str).isin(active)]
 
 
-stats = keep(person_stats(period))
+
+def members_in(period_df: pd.DataFrame) -> pd.DataFrame:
+    """Aktive medlemmer (dagens rolle, samme som Buk.cash → Medlemmer) med kjønnsfilter."""
+    m = member_stats(period_df, base_df, roles)
+    if genders:
+        gk, ge = gender_lookup()
+        g = m["id"].map(gk).fillna(m["email"].astype(str).str.strip().str.lower().map(ge))
+        m = m.loc[g.isin(genders)]
+    return m
+
+
+base_period = base_df.loc[(base_df["date"] >= d0) & (base_df["date"] <= d1)]
+members = members_in(base_period) if only_active else None
+stats = members.loc[members["n"] > 0].copy() if only_active else person_stats(period)
 stats["role"] = stats["role"].map(ROLE_LABELS)
 
 tabs = st.tabs(["🏆 Toppliste", "📈 Fremgang", "💤 Lite aktive", "⚡ Påmelding"])
@@ -212,24 +226,7 @@ with tabs[1]:
 with tabs[2]:
     st.caption("Aktive medlemmer i Buk.cash med få eller ingen timer i perioden – også de som ikke har registrert noe.")
     try:
-        api = get_supabase_api()
-        prof = active_profiles(api.fetch_profiles())
-        prof["role"] = prof["date_of_birth"].apply(lambda x: api.apply_current_role(x) if pd.notna(x) else None)
-        prof = prof.loc[prof["role"].isin(roles)].copy()
-        if genders:
-            gk, ge = gender_lookup()
-            pg = prof["id"].astype(str).map(gk).fillna(prof["email"].astype(str).str.strip().str.lower().map(ge))
-            prof = prof.loc[pg.isin(genders)].copy()
-        prof["name"] = (prof["first_name"].fillna("") + " " + prof["last_name"].fillna("")).str.strip()
-        prof["key_name"] = "navn:" + _norm_name(prof["name"])
-        prof["id"] = prof["id"].astype(str)
-        s = stats.set_index(stats["person"].astype(str))
-        # Match på id, ellers navn (gamle rader uten id)
-        hit = prof["id"].where(prof["id"].isin(s.index), prof["key_name"])
-        for col in ["hours_worked", "saturdays", "n"]:
-            prof[col] = hit.map(s[col]).fillna(0)
-        last_seen = all_df.groupby(all_df["person"].astype(str))["date"].max()
-        prof["last_date"] = hit.map(last_seen)
+        prof = (members if members is not None else members_in(base_period)).copy()
         prof["role"] = prof["role"].map(ROLE_LABELS)
         cutoff = st.slider("Maks timer i perioden", 0, 50, 5, key="scores_low_cutoff")
         low = prof.loc[prof["hours_worked"] <= cutoff].sort_values(["hours_worked", "last_date"], na_position="first")
@@ -239,7 +236,7 @@ with tabs[2]:
         k[2].metric("Ingen registreringer", int((prof["n"] == 0).sum()))
         st.dataframe(low[["name", "role", "hours_worked", "saturdays", "n", "last_date"]],
                      hide_index=True, width="stretch",
-                     column_config={**TABLE_CONFIG, "last_date": st.column_config.DateColumn("Sist aktiv (noen gang)", format="DD.MM.YYYY")})
+                     column_config={**TABLE_CONFIG, "last_date": st.column_config.DateColumn("Sist registrert (noen gang)", format="DD.MM.YYYY")})
     except Exception as e:
         logger.error("Lite aktive feilet", exc_info=True)
         st.error(f"Kunne ikke hente medlemmer fra Buk.cash: {e}")
@@ -256,9 +253,9 @@ with tabs[3]:
     if apps.empty:
         st.info("Ingen påmeldinger på godkjente jobber i perioden.")
     else:
-        if active is not None:
-            apps = apps.loc[apps["user_id"].astype(str).isin(active)]
-        if genders:
+        if members is not None:  # aktive, valgte roller og kjønn
+            apps = apps.loc[apps["user_id"].astype(str).isin(members["id"])]
+        elif genders:
             apps = apps.loc[apps["user_id"].astype(str).map(gender_lookup()[0]).isin(genders)]
         g = (apps.groupby("user_id")
                  .agg(name=("name", "last"), antall=("delay", "size"), median=("delay", "median"),
