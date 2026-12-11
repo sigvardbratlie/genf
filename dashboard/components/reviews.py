@@ -329,7 +329,7 @@ class SeasonalReviewComponent:
         month_starts = [0, 31, 61, 92, 122, 153, 184, 212, 243, 273, 304, 334]
         fig.update_layout(xaxis={"tickvals": month_starts, "ticktext": MONTHS_NO, "title": None},
                           yaxis={"title": METRIC_LABELS[metric]}, hovermode="x unified",
-                          legend={"orientation": "h", "y": 1.08}, margin={"t": 30})
+                          legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0, "title": None}, margin={"t": 50})
         st.plotly_chart(fig, width="stretch", key="season_cumulative")
 
     # -- camp-mål --
@@ -352,7 +352,7 @@ class SeasonalReviewComponent:
             go.Bar(x=g["season"], y=g["opptjent"], name="Opptjent", marker_color="#C0392B",
                    text=g["dekning"].map(lambda v: f"{v:.0%}" if pd.notna(v) else ""), textposition="outside"),
         ])
-        fig.update_layout(barmode="group", yaxis_title="NOK", legend={"orientation": "h", "y": 1.1}, margin={"t": 30})
+        fig.update_layout(barmode="group", yaxis_title="NOK", legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0, "title": None}, margin={"t": 50})
         st.plotly_chart(fig, width="stretch", key="season_camp_goal")
         row = g.loc[g["season"] == season]
         if not row.empty and pd.notna(row["dekning"].iloc[0]):
@@ -371,7 +371,7 @@ class SeasonalReviewComponent:
         fig = px.bar(agg, y=by, x=metric, color="role", orientation="h",
                      category_orders={by: order, "role": ROLES}, color_discrete_map=ROLE_COLORS,
                      labels={metric: METRIC_LABELS[metric], by: "", "role": "Rolle"})
-        fig.update_layout(height=max(300, 28 * len(order)), legend={"orientation": "h", "y": 1.05}, margin={"t": 30})
+        fig.update_layout(height=max(300, 28 * len(order)), legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0, "title": None}, margin={"t": 50})
         st.plotly_chart(fig, width="stretch", key="season_breakdown")
 
     def render_project_trend(self, df: pd.DataFrame, metric: str):
@@ -401,7 +401,7 @@ class SeasonalReviewComponent:
                                  marker_color=ROLE_COLORS[role], offsetgroup=role, base=0,
                                  text=x["andel"].map(lambda v: f"{v:.0%}" if pd.notna(v) else ""),
                                  textposition="outside"))
-        fig.update_layout(barmode="group", legend={"orientation": "h", "y": 1.12}, margin={"t": 40})
+        fig.update_layout(barmode="group", legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0, "title": None}, margin={"t": 50})
         st.plotly_chart(fig, width="stretch", key="season_active_vs_registered")
 
     def render_distribution(self, df: pd.DataFrame, season: str, metric: str):

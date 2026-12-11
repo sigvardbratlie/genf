@@ -139,9 +139,13 @@ with tabs[0]:
         fig = px.bar(chart, x=metric, y="name", orientation="h", color="role",
                      color_discrete_map={ROLE_LABELS[k]: v for k, v in ROLE_COLORS.items()},
                      labels={metric: label, "name": "", "role": "Rolle"}, text=metric)
-        fig.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
-        fig.update_layout(height=max(320, 26 * len(chart)), yaxis={"categoryorder": "total ascending"},
-                          legend={"orientation": "h", "y": 1.05}, margin={"t": 30})
+        fig.update_traces(texttemplate="%{text:,.0f}", textposition="outside", cliponaxis=False)
+        fig.update_layout(height=max(360, 28 * len(chart) + 90),
+                          yaxis={"categoryorder": "total ascending"},
+                          xaxis={"range": [0, chart[metric].max() * 1.12 or 1]},  # plass til tallet ytterst
+                          legend={"orientation": "h", "yanchor": "bottom", "y": 1.01, "xanchor": "left", "x": 0,
+                                  "title": None},
+                          margin={"t": 50, "r": 30})
         st.plotly_chart(fig, width="stretch", key="scores_top_chart")
 
         st.markdown("#### Topp 10 per rolle")
