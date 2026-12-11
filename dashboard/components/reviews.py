@@ -85,6 +85,55 @@ def active_person_keys() -> set[str]:
     return set(prof["id"].astype(str)) | set("navn:" + names)
 
 
+GENDER_LABELS = {"male": "Gutter", "female": "Jenter"}
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def gender_lookup() -> tuple[dict, dict]:
+    """Kjønn fra members.all. Returnerer (person-nøkkel -> kjønn, e-post -> kjønn).
+
+    Buk.cash-profil kobles til members.all via custom_id = person_id, ellers e-post, ellers navn.
+    Verdier: 'male' / 'female'.
+    """
+    m = get_bigquery_module().run_query(
+        "SELECT person_id, email, first_name, last_name, display_name, gender FROM `members.all`")
+    m["g"] = m["gender"].astype(str).str.strip().str.lower().map(
+        {"male": "male", "m": "male", "mann": "male", "gutt": "male",
+         "female": "female", "f": "female", "kvinne": "female", "jente": "female"})
+    m = m.loc[m["g"].notna()]
+    by_pid = dict(zip(m["person_id"].astype(str), m["g"]))
+    by_email = dict(zip(m["email"].astype(str).str.strip().str.lower(), m["g"]))
+    by_name = {}
+    for col in (_norm_name(m["first_name"].fillna("") + " " + m["last_name"].fillna("")), _norm_name(m["display_name"])):
+        by_name.update(dict(zip("navn:" + col, m["g"])))
+    keys = dict(by_name)
+    try:
+        prof = get_supabase_api().fetch_profiles()
+    except Exception:
+        logger.warning("Kunne ikke hente Buk.cash-profiler for kjønnsoppslag", exc_info=True)
+        prof = pd.DataFrame()
+    for p in prof.to_dict("records"):
+        name_key = "navn:" + _norm_name(pd.Series([f"{p.get('first_name') or ''} {p.get('last_name') or ''}"])).iloc[0]
+        g = (by_pid.get(str(p.get("custom_id")).removesuffix(".0")) if p.get("custom_id") is not None else None) \
+            or by_email.get(str(p.get("email") or "").strip().lower()) or by_name.get(name_key)
+        if g:
+            keys[str(p["id"])] = g
+    return keys, by_email
+
+
+def add_gender(df: pd.DataFrame) -> pd.DataFrame:
+    """Legger til kolonnen `gender` ('male'/'female'/NaN) per rad."""
+    try:
+        keys, by_email = gender_lookup()
+    except Exception:
+        logger.warning("Kjønnsoppslag feilet", exc_info=True)
+        return df.assign(gender=np.nan)
+    g = df["person"].astype(str).map(keys)
+    if "email" in df:
+        g = g.fillna(df["email"].astype(str).str.strip().str.lower().map(by_email))
+    return df.assign(gender=g)
+
+
 def filter_roles(df: pd.DataFrame) -> pd.DataFrame:
     roles = [r for r in st.session_state.get("role", ROLES) if r in ROLES] or ROLES
     return df.loc[df["role"].isin(roles)]
@@ -95,6 +144,16 @@ def per_person(df: pd.DataFrame, period_col: str) -> pd.DataFrame:
               .agg(name=("name", "last"), role=("role", "last"), cost=("cost", "sum"),
                    hours_worked=("hours_worked", "sum"), n=("id", "count"), last_date=("date", "max"))
               .reset_index())
+
+
+def person_stats(df: pd.DataFrame) -> pd.DataFrame:
+    """Én rad per person for hele df: timer, opptjent, lørdager, registreringer, sist aktiv."""
+    if df.empty:
+        return pd.DataFrame(columns=["person", "name", "role", "cost", "hours_worked", "n", "last_date", "saturdays"])
+    pp = per_person(df.assign(period="p"), "period").drop(columns="period")
+    sat = df.loc[pd.to_datetime(df["date"]).dt.dayofweek == 5].groupby("person")["date"].nunique()
+    pp["saturdays"] = pp["person"].map(sat).fillna(0).astype(int)
+    return pp
 
 
 def pct_delta(now: float, before: float) -> str | None:
@@ -439,10 +498,8 @@ class IndividualReviewComponent:
         if df.empty:
             st.info("Ingen registreringer i perioden.")
             return
-        pp = per_person(df.assign(period="p"), "period").drop(columns="period")
+        pp = person_stats(df)
         pp = pp.loc[pp["person"].astype(str).isin(active_person_keys())]
-        sat = df.loc[pd.to_datetime(df["date"]).dt.dayofweek == 5].groupby("person")["date"].nunique()
-        pp["saturdays"] = pp["person"].map(sat).fillna(0).astype(int)
         st.caption("Viser kun aktive medlemmer i Buk.cash (deaktiverte er utelatt).")
         q = st.text_input("Søk etter navn", key="ind_search")
         if q:

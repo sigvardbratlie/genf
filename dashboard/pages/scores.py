@@ -1,117 +1,257 @@
-import streamlit as st
+"""Scores: hvem jobber mest, hvem har størst fremgang, hvem er lite aktive, hvem melder seg raskest på."""
 import logging
-import pandas as pd
-from components.database_module import get_bigquery_module,get_supabase_api
-from components.sidebar import SidebarComponent
-from dashboard.utilities import init, render_sync_status
-import os
+from datetime import date
 
-logger  = logging.getLogger(__name__)
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+from components.database_module import active_profiles, get_supabase_api
+from components.reviews import (
+    GENDER_LABELS, ROLE_COLORS, ROLE_LABELS, _norm_name, add_gender, gender_lookup, active_person_keys, filter_roles, load_review_data, nok, person_stats,
+)
+from components.sidebar import SidebarComponent
+from dashboard.utilities import ROLES, init, render_sync_status
+
+logger = logging.getLogger(__name__)
 
 init()
-SidebarComponent().sidebar_setup(disable_seasonpicker=False,disable_datepicker=False, disable_custom_datepicker=True)
+SidebarComponent().sidebar_setup(disable_seasonpicker=False, disable_datepicker=False, disable_custom_datepicker=True)
+st.title("Scores")
 render_sync_status()
 
+METRICS = {
+    "hours_worked": ("Timer", "%.1f"),
+    "cost": ("Opptjent", "%.0f kr"),
+    "saturdays": ("Lørdager", "%d"),
+    "n": ("Registreringer", "%d"),
+}
+TABLE_CONFIG = {
+    "name": "Navn", "role": "Rolle",
+    "hours_worked": st.column_config.NumberColumn("Timer", format="%.1f"),
+    "cost": st.column_config.NumberColumn("Opptjent", format="%.0f kr"),
+    "saturdays": st.column_config.NumberColumn("Lørdager", help="Ulike lørdager med registrering"),
+    "n": st.column_config.NumberColumn("Registreringer"),
+    "last_date": st.column_config.DateColumn("Sist aktiv", format="DD.MM.YYYY"),
+}
 
 
-class ScoresPage:
-    def __init__(self, from_date = "2025-08-01", to_date = "2026-08-01"):
-        self.bq = get_bigquery_module()
-        self.df = self._load_registrations(from_date, to_date)
+def _as_date(d) -> date:
+    return date.fromisoformat(d) if isinstance(d, str) else d
 
-    def _load_registrations(self, from_date, to_date) -> pd.DataFrame:
-            df = self.bq.load_registrations(from_date = from_date, to_date = to_date)
-            df["gruppe"] = df["work_type"].apply(self.bq.mk_gruppe)
-            df["prosjekt"] = df["work_type"].apply(self.bq.mk_prosjekt)
-            df["date_completed"] = pd.to_datetime(df["date_completed"])
-            profiles = self.bq.run_query("SELECT id, email FROM `raw.users`")
-            profiles.rename(columns={"id":"worker_id"}, inplace=True)
-            df = pd.merge(df, profiles, on = "worker_id", how="left")
-            df["email"] = df["email_x"].combine_first(df["email_y"])
-            df.drop(columns=["email_x","email_y",], inplace=True)
-            roles = st.session_state.role if st.session_state.role else ["genf", "mentor", "hjelpementor"]
-            df = df.loc[df["role"].isin(roles), :]
-            return df
 
-dates = st.session_state.dates if st.session_state.dates else ["2025-08-01", "2026-08-01"]
+def _shift_year(d: date, years: int) -> date:
+    try:
+        return d.replace(year=d.year + years)
+    except ValueError:  # 29. februar
+        return d.replace(year=d.year + years, day=28)
 
-df = ScoresPage(from_date=dates[0], to_date=dates[1]).df
-st.write(f'Dates range from {df["date_completed"].min()} to {df["date_completed"].max()}')
-supabase = get_supabase_api()
 
-tabs = st.tabs(["detailed per person review","Hvem har jobbet mest?", "Hvem er raskest til å melde seg på jobber?"])
+def _fmt_duration(td: pd.Timedelta) -> str:
+    if pd.isna(td):
+        return ""
+    mins = td.total_seconds() / 60
+    if mins < 60:
+        return f"{mins:.0f} min"
+    if mins < 60 * 48:
+        return f"{mins / 60:.1f} t"
+    return f"{mins / 1440:.1f} d"
 
-with tabs[0]:
-    st.header("Detailed per person review")
-    st.markdown("This is a detailed review of the hours worked by each person, grouped by year and work type.")
-    slider = st.slider("number of hours cut off", min_value=0, max_value=100, value=10)
-    grouped = df.groupby(["email"])["hours_worked"].sum().reset_index()
-    df_filtered = grouped.loc[grouped["hours_worked"] <= slider, :].sort_values(by="hours_worked", ascending=False)
-    st.dataframe(df_filtered)
 
-#most_hours = st.expander("Hvem har jobbet mest?", expanded=False)
-with tabs[1]:
-    st.header("Hvem har jobbet mest?")
-    df_25 = df[df["date_completed"].dt.year == 2025]
-    st.markdown("The person with the most hours 2025")
-    hours_by_person_25 = df_25.groupby("email")["hours_worked"].sum()
-    hours_by_person_25 = hours_by_person_25.sort_values(ascending=False).reset_index()
-    st.dataframe(hours_by_person_25.head(5))
-    
-
-    df_26 = df[df["date_completed"].dt.year == 2026]
-    st.markdown("The person with the most hours 2026")
-    hours_by_person_26 = df_26.groupby("email")["hours_worked"].sum()
-    hours_by_person_26 = hours_by_person_26.sort_values(ascending=False).reset_index()
-    st.dataframe(hours_by_person_26.head(5))
-    
-
-    comb = df.groupby("email")["hours_worked"].sum()
-    comb = comb.sort_values(ascending=False).reset_index()
-    st.markdown("The person with the most hours total")
-    st.dataframe(comb.head(5))
-
-    weight = st.slider("Vekt på fordeling mellom timer og forbedring", min_value=0, max_value=100, value=50)
-    imp = pd.merge(hours_by_person_25, hours_by_person_26, on="email", how="inner", suffixes=("_2025", "_2026"))
-    imp = imp.loc[(imp["hours_worked_2025"] > 10) & (imp["hours_worked_2026"] > 10), :]
-    imp["change"] = ((imp["hours_worked_2026"] - imp["hours_worked_2025"]) / imp["hours_worked_2025"])
-    imp["total"] = imp["hours_worked_2025"] + imp["hours_worked_2026"]
-    #imp["total_rank"] = imp["total"].rank(ascending=False)
-    #imp["change_rank"] = imp["change"].rank(ascending=False)
-    imp["score"] = ((weight/100) * imp["change"] * 100 + ((100-weight)/100) * imp["total"]).round(0)
-    imp.sort_values(by="score", ascending=False, inplace=True)
-    st.dataframe(imp.head(10))
-
-#application = st.expander("Hvem er raskest til å melde seg på jobber?", expanded=False)
-with tabs[2]:
-    work_requests = supabase.fetch_work_requests()
-    work_request_ids = [(wr["id"],wr["approved_at"],wr["desired_start_date"]) for wr in work_requests if wr["approved_at"]]
-    applications = []
-    for wid in work_request_ids:
-        response = supabase.fetch_job_applications(work_request_id=wid[0])
-        if not response:
-            print(f"No applications found for work request ID: {wid}")
+@st.cache_data(ttl=600, show_spinner="Henter påmeldinger fra Buk.cash …")
+def load_applications(from_date: date, to_date: date) -> pd.DataFrame:
+    api = get_supabase_api()
+    rows = []
+    for wr in api.fetch_work_requests(from_date=from_date, to_date=to_date):
+        if not wr.get("approved_at"):
             continue
-        applications.extend([(r.get("user_email"), r.get("created_at"), wid[1], wid[2]) for r in response])
-
-    df = pd.DataFrame(applications, columns=["user_email", "applied", "approved_at", "desired_start_date"])
-    df["applied"] = pd.to_datetime(df["applied"])
-    df["approved_at"] = pd.to_datetime(df["approved_at"])
-    df["desired_start_date"] = pd.to_datetime(df["desired_start_date"])
-    #df["diff_from_start_date"] = (df["desired_start_date"].dt.date - df["applied"].dt.date)
-    df["diff_from_approve_date"] = (df["applied"] - df["approved_at"])
-    df = df.loc[df["diff_from_approve_date"] >= pd.Timedelta(0), :]  # Filter out applications made before approval
-
-    st.markdown("Hvem er rasktest til å melde seg på en jobb?")
-    application_speed = df.groupby("user_email")["diff_from_approve_date"].agg(["mean", "count"])
-    application_speed = application_speed.loc[application_speed["count"] >= 5, :]
-    st.dataframe(application_speed.sort_values(by = "mean", ascending=True))
-
-    st.markdown("Hvem melder seg på senest?")
-    st.dataframe(application_speed.sort_values(by = "mean", ascending=False))
+        for a in api.fetch_job_applications(work_request_id=wr["id"]) or []:
+            rows.append({"user_id": a.get("user_id"),
+                         "name": f"{a.get('user_first_name') or ''} {a.get('user_last_name') or ''}".strip(),
+                         "applied": a.get("created_at"), "approved_at": wr["approved_at"]})
+    df = pd.DataFrame(rows, columns=["user_id", "name", "applied", "approved_at"])
+    df["applied"] = pd.to_datetime(df["applied"], utc=True)
+    df["approved_at"] = pd.to_datetime(df["approved_at"], utc=True)
+    df["delay"] = df["applied"] - df["approved_at"]
+    return df.loc[df["delay"] >= pd.Timedelta(0)]  # påmeldinger før godkjenning gir ikke mening å måle
 
 
+# ───────────── data ─────────────
+d0, d1 = (_as_date(d) for d in st.session_state.dates)
+roles = [r for r in (st.session_state.get("role") or ROLES) if r in ROLES] or ROLES
+all_df = add_gender(filter_roles(load_review_data()))
 
-    
-    
-    
+c = st.columns([3, 2, 2])
+c[0].caption(f"Periode {d0:%d.%m.%Y} – {d1:%d.%m.%Y} · roller: {', '.join(ROLE_LABELS[r] for r in roles)} "
+             "(dato og rolle velges i sidepanelet).")
+genders = c[1].pills("Kjønn", list(GENDER_LABELS), format_func=GENDER_LABELS.get,
+                     selection_mode="multi", default=[], key="scores_gender")
+only_active = c[2].toggle("Kun aktive i Buk.cash", value=True, key="scores_only_active")
+if genders:
+    unknown = all_df.loc[all_df["gender"].isna(), "person"].nunique()
+    all_df = all_df.loc[all_df["gender"].isin(genders)]
+    if unknown:
+        st.caption(f"{unknown} personer uten kjent kjønn (ikke funnet i members.all) er utelatt når kjønn er valgt.")
+period = all_df.loc[(all_df["date"] >= d0) & (all_df["date"] <= d1)]
+active = active_person_keys() if only_active else None
+
+
+def keep(pp: pd.DataFrame) -> pd.DataFrame:
+    return pp if active is None else pp.loc[pp["person"].astype(str).isin(active)]
+
+
+stats = keep(person_stats(period))
+stats["role"] = stats["role"].map(ROLE_LABELS)
+
+tabs = st.tabs(["🏆 Toppliste", "📈 Fremgang", "💤 Lite aktive", "⚡ Påmelding"])
+
+# ───────────── toppliste ─────────────
+with tabs[0]:
+    if stats.empty:
+        st.info("Ingen registreringer i perioden.")
+    else:
+        metric = st.segmented_control("Ranger etter", list(METRICS), default="hours_worked",
+                                      format_func=lambda m: METRICS[m][0], key="scores_metric") or "hours_worked"
+        label = METRICS[metric][0]
+        top = stats.sort_values([metric, "hours_worked"], ascending=False).reset_index(drop=True)
+        cols = st.columns(3)
+        for i, medal in enumerate(["🥇", "🥈", "🥉"][:len(top)]):
+            r = top.iloc[i]
+            val = nok(r[metric]) if metric == "cost" else (f"{r[metric]:.1f}" if metric == "hours_worked" else f"{int(r[metric])}")
+            cols[i].metric(f"{medal} {r['name']}", val, help=f"{label} · {r['role']}", delta_color="off")
+
+        n_show = st.slider("Antall i grafen", 5, 50, 15, key="scores_top_n")
+        chart = top.head(n_show).iloc[::-1]
+        fig = px.bar(chart, x=metric, y="name", orientation="h", color="role",
+                     color_discrete_map={ROLE_LABELS[k]: v for k, v in ROLE_COLORS.items()},
+                     labels={metric: label, "name": "", "role": "Rolle"}, text=metric)
+        fig.update_traces(texttemplate="%{text:,.0f}", textposition="outside")
+        fig.update_layout(height=max(320, 26 * len(chart)), yaxis={"categoryorder": "total ascending"},
+                          legend={"orientation": "h", "y": 1.05}, margin={"t": 30})
+        st.plotly_chart(fig, width="stretch", key="scores_top_chart")
+
+        st.markdown("#### Topp 10 per rolle")
+        role_cols = st.columns(len(roles))
+        for col, r in zip(role_cols, roles):
+            sub = top.loc[top["role"] == ROLE_LABELS[r]].head(10).reset_index(drop=True)
+            col.markdown(f"**{ROLE_LABELS[r]}**")
+            col.dataframe(sub.assign(rank=sub.index + 1)[["rank", "name", metric]], hide_index=True, width="stretch",
+                          column_config={"rank": "#", "name": "Navn", metric: TABLE_CONFIG[metric]})
+
+        st.markdown("#### Alle")
+        q = st.text_input("Søk etter navn", key="scores_search")
+        tbl = top if not q else top.loc[top["name"].str.contains(q, case=False, na=False)]
+        tbl = tbl.assign(rank=tbl.index + 1)
+        st.dataframe(tbl[["rank", "name", "role", "hours_worked", "cost", "saturdays", "n", "last_date"]],
+                     width="stretch", hide_index=True, column_config={"rank": "#", **TABLE_CONFIG})
+
+# ───────────── fremgang ─────────────
+with tabs[1]:
+    p0, p1 = _shift_year(d0, -1), _shift_year(d1, -1)
+    st.caption(f"Sammenligner {d0:%d.%m.%Y}–{d1:%d.%m.%Y} med samme periode året før ({p0:%d.%m.%Y}–{p1:%d.%m.%Y}).")
+    before = keep(person_stats(all_df.loc[(all_df["date"] >= p0) & (all_df["date"] <= p1)]))
+    cmp = (stats[["person", "name", "role", "hours_worked", "cost"]]
+           .merge(before[["person", "name", "hours_worked", "cost"]], on="person", how="outer", suffixes=("", "_før")))
+    cmp["name"] = cmp["name"].fillna(cmp["name_før"])
+    cmp[["hours_worked", "hours_worked_før", "cost", "cost_før"]] = cmp[["hours_worked", "hours_worked_før", "cost", "cost_før"]].fillna(0)
+    cmp["endring"] = cmp["hours_worked"] - cmp["hours_worked_før"]
+    cmp["endring_pct"] = (cmp["endring"] / cmp["hours_worked_før"]).where(cmp["hours_worked_før"] > 0)
+    if before.empty:
+        st.info("Ingen registreringer i samme periode året før – ingenting å sammenligne med.")
+    else:
+        min_h = st.slider("Minst antall timer i én av periodene for å være med", 0, 50, 5, key="scores_min_h")
+        cmp = cmp.loc[cmp[["hours_worked", "hours_worked_før"]].max(axis=1) >= min_h]
+        k = st.columns(3)
+        k[0].metric("Flere timer enn i fjor", int((cmp["endring"] > 0).sum()))
+        k[1].metric("Færre timer enn i fjor", int((cmp["endring"] < 0).sum()))
+        k[2].metric("Nye i år", int(((cmp["hours_worked_før"] == 0) & (cmp["hours_worked"] > 0)).sum()))
+        cfg = {"name": "Navn", "role": "Rolle",
+               "hours_worked_før": st.column_config.NumberColumn("Timer i fjor", format="%.1f"),
+               "hours_worked": st.column_config.NumberColumn("Timer nå", format="%.1f"),
+               "endring": st.column_config.NumberColumn("Endring (t)", format="%+.1f"),
+               "endring_pct": st.column_config.NumberColumn("Endring", format="percent")}
+        show = ["name", "role", "hours_worked_før", "hours_worked", "endring", "endring_pct"]
+        cols = st.columns(2)
+        with cols[0]:
+            st.markdown("#### 📈 Størst fremgang")
+            st.dataframe(cmp.loc[cmp["endring"] > 0].nlargest(15, "endring")[show],
+                         hide_index=True, width="stretch", column_config=cfg)
+        with cols[1]:
+            st.markdown("#### 📉 Størst nedgang")
+            st.dataframe(cmp.loc[cmp["endring"] < 0].nsmallest(15, "endring")[show],
+                         hide_index=True, width="stretch", column_config=cfg)
+        with st.expander("Alle"):
+            st.dataframe(cmp.sort_values("endring", ascending=False)[show], hide_index=True, width="stretch", column_config=cfg)
+
+# ───────────── lite aktive ─────────────
+with tabs[2]:
+    st.caption("Aktive medlemmer i Buk.cash med få eller ingen timer i perioden – også de som ikke har registrert noe.")
+    try:
+        api = get_supabase_api()
+        prof = active_profiles(api.fetch_profiles())
+        prof["role"] = prof["date_of_birth"].apply(lambda x: api.apply_current_role(x) if pd.notna(x) else None)
+        prof = prof.loc[prof["role"].isin(roles)].copy()
+        if genders:
+            gk, ge = gender_lookup()
+            pg = prof["id"].astype(str).map(gk).fillna(prof["email"].astype(str).str.strip().str.lower().map(ge))
+            prof = prof.loc[pg.isin(genders)].copy()
+        prof["name"] = (prof["first_name"].fillna("") + " " + prof["last_name"].fillna("")).str.strip()
+        prof["key_name"] = "navn:" + _norm_name(prof["name"])
+        prof["id"] = prof["id"].astype(str)
+        s = stats.set_index(stats["person"].astype(str))
+        # Match på id, ellers navn (gamle rader uten id)
+        hit = prof["id"].where(prof["id"].isin(s.index), prof["key_name"])
+        for col in ["hours_worked", "saturdays", "n"]:
+            prof[col] = hit.map(s[col]).fillna(0)
+        last_seen = all_df.groupby(all_df["person"].astype(str))["date"].max()
+        prof["last_date"] = hit.map(last_seen)
+        prof["role"] = prof["role"].map(ROLE_LABELS)
+        cutoff = st.slider("Maks timer i perioden", 0, 50, 5, key="scores_low_cutoff")
+        low = prof.loc[prof["hours_worked"] <= cutoff].sort_values(["hours_worked", "last_date"], na_position="first")
+        k = st.columns(3)
+        k[0].metric("Aktive medlemmer", len(prof))
+        k[1].metric(f"Med ≤ {cutoff} timer", len(low))
+        k[2].metric("Ingen registreringer", int((prof["n"] == 0).sum()))
+        st.dataframe(low[["name", "role", "hours_worked", "saturdays", "n", "last_date"]],
+                     hide_index=True, width="stretch",
+                     column_config={**TABLE_CONFIG, "last_date": st.column_config.DateColumn("Sist aktiv (noen gang)", format="DD.MM.YYYY")})
+    except Exception as e:
+        logger.error("Lite aktive feilet", exc_info=True)
+        st.error(f"Kunne ikke hente medlemmer fra Buk.cash: {e}")
+
+# ───────────── påmelding ─────────────
+with tabs[3]:
+    st.caption("Tid fra en jobb blir godkjent (publisert) til personen melder seg på. Jobber godkjent i valgt periode.")
+    try:
+        apps = load_applications(d0, d1)
+    except Exception as e:
+        logger.error("Påmeldinger feilet", exc_info=True)
+        st.error(f"Kunne ikke hente påmeldinger fra Buk.cash: {e}")
+        apps = pd.DataFrame()
+    if apps.empty:
+        st.info("Ingen påmeldinger på godkjente jobber i perioden.")
+    else:
+        if active is not None:
+            apps = apps.loc[apps["user_id"].astype(str).isin(active)]
+        if genders:
+            apps = apps.loc[apps["user_id"].astype(str).map(gender_lookup()[0]).isin(genders)]
+        g = (apps.groupby("user_id")
+                 .agg(name=("name", "last"), antall=("delay", "size"), median=("delay", "median"),
+                      innen_1t=("delay", lambda d: (d <= pd.Timedelta(hours=1)).mean()))
+                 .reset_index())
+        min_n = st.slider("Minst antall påmeldinger", 1, 20, 3, key="scores_min_apps")
+        g = g.loc[g["antall"] >= min_n].sort_values("median")
+        g["median_txt"] = g["median"].map(_fmt_duration)
+        k = st.columns(3)
+        k[0].metric("Påmeldinger", len(apps))
+        k[1].metric("Median svartid", _fmt_duration(apps["delay"].median()))
+        k[2].metric("Andel innen 1 time", f"{(apps['delay'] <= pd.Timedelta(hours=1)).mean():.0%}")
+        cfg = {"name": "Navn", "antall": "Påmeldinger", "median_txt": "Median svartid",
+               "innen_1t": st.column_config.ProgressColumn("Innen 1 time", format="percent", min_value=0, max_value=1)}
+        cols = st.columns(2)
+        with cols[0]:
+            st.markdown("#### ⚡ Raskest")
+            st.dataframe(g.head(15)[["name", "median_txt", "innen_1t", "antall"]], hide_index=True, width="stretch", column_config=cfg)
+        with cols[1]:
+            st.markdown("#### 🐢 Tregest")
+            st.dataframe(g.iloc[::-1].head(15)[["name", "median_txt", "innen_1t", "antall"]], hide_index=True, width="stretch", column_config=cfg)
